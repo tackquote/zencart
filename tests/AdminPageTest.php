@@ -116,6 +116,27 @@ check('English file missing: init script loads without a fatal, menu labels simp
     strpos($r['html'], 'BOX_TACK_QUOTE_CONNECTION=UNDEFINED') !== false
     && stripos($r['html'], 'Fatal') === false && stripos($r['html'], 'Warning') === false);
 
+// 1.2.0: TackQuote General forms. The list is asked only on the "Load my forms" POST.
+$r = page(array('apiUrl' => $api . '/v1', 'apiKey' => 'good_key'));
+check('forms: GET does not ask TackQuote for the form list', $r['requests'] === '' && strpos($r['html'], 'action=forms') !== false);
+$r = page(array('apiUrl' => $api . '/v1', 'apiKey' => 'good_key', 'post' => true, 'action' => 'forms'));
+check('forms: Load my forms asks /integrations/zencart/general-forms once', $r['requests'] === 'GET /v1/integrations/zencart/general-forms');
+check('forms: the cleaned list is saved (bad link dropped, name tag-free)',
+    strpos($r['html'], 'TACK_GENERAL_FORMS') !== false && strpos($r['html'], 'contact-us') !== false
+    && strpos($r['html'], 'evil.example') === false && strpos($r['html'], 'Contact us') !== false);
+check('forms: the snippet is shown escaped', strpos($r['html'], "&lt;?php echo tack_quote_general_form('contact-us'); ?&gt;") !== false);
+check('forms: success notice', strpos($r['html'], 'Your TackQuote forms are loaded') !== false);
+$r = page(array('apiUrl' => $api . '/v1', 'apiKey' => 'wrong_key', 'post' => true, 'action' => 'forms'));
+check('forms: a refused key reads like Test connection and saves nothing',
+    strpos($r['html'], 'TackQuote rejected this API key') !== false && strpos($r['html'], 'UPDATE') === false && strpos($r['html'], 'INSERT') === false);
+$r = page(array('apiUrl' => $api . '/v1', 'apiKey' => 'good_key', 'post' => true, 'action' => 'forms', 'token' => 'forged'));
+check('forms: a wrong securityToken is refused, nothing sent', strpos($r['html'], 'session expired') !== false && $r['requests'] === '');
+$r = page(array('apiUrl' => $api . '/v1', 'apiKey' => 'good_key',
+    'savedForms' => json_encode(array(array('id' => 'x', 'name' => '<script>x</script>', 'slug' => 'a"b', 'embedUrl' => 'https://tackquote.com/f/acme/a?embed=1')))));
+check('forms: a saved list is shown escaped, slug reduced to its safe characters',
+    strpos($r['html'], '&lt;script&gt;x&lt;/script&gt;') !== false && strpos($r['html'], "tack_quote_general_form('ab')") !== false
+    && strpos($r['html'], '<script>x') === false);
+
 proc_terminate($server);
 proc_close($server);
 @unlink($log);

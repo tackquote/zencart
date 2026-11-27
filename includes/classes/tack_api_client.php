@@ -21,7 +21,7 @@ if (!defined('DIR_WS_INCLUDES') && !defined('TACK_QUOTE_STANDALONE_TEST')) {
 class TackApiClient
 {
     /** This module's version, sent in the User-Agent. Keep equal to tack-connector/index.php's `version`. */
-    const VERSION = '1.1.1';
+    const VERSION = '1.2.0';
 
     /** @var string */
     protected $baseUrl;
@@ -310,6 +310,27 @@ class TackApiClient
     public function testConnection()
     {
         return self::connectionMessage($this->checkConnection());
+    }
+
+    /**
+     * The seller's TackQuote General forms (1.2.0): `{forms: [{id, name, slug, embedUrl}]}`.
+     *
+     * UNVERIFIED until the TackQuote side of `GET /integrations/zencart/general-forms`
+     * ships (contract from the TackQuote team). Asked only from the admin page, at most
+     * once in five minutes; never on a shopper's request.
+     *
+     * @return array{status: int, data: array, error: string|null}
+     */
+    public function getGeneralForms()
+    {
+        if ($this->apiKey === '') {
+            return array('status' => 0, 'data' => array(), 'error' => 'No TackQuote API key configured.');
+        }
+        if (!function_exists('curl_init')) {
+            return array('status' => 0, 'data' => array(), 'error' => 'PHP cURL extension is not available on this server.');
+        }
+
+        return $this->exchange('GET', '/integrations/zencart/general-forms');
     }
 
     /**

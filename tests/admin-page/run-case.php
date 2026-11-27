@@ -14,6 +14,10 @@ define('DIR_WS_INCLUDES', 'includes/');
 define('DIR_FS_CATALOG', $repo . '/');
 define('HTML_PARAMS', 'dir="ltr" lang="en"');
 define('TABLE_CONFIGURATION_GROUP', 'configuration_group');
+define('TABLE_CONFIGURATION', 'configuration');
+if (isset($case['savedForms'])) {
+    define('TACK_GENERAL_FORMS', $case['savedForms']);
+}
 define('FILENAME_CONFIGURATION', 'configuration');
 define('TACK_API_URL', $case['apiUrl']);
 define('TACK_API_KEY', $case['apiKey']);
@@ -65,7 +69,7 @@ $_POST = array();
 $_SERVER['REQUEST_METHOD'] = 'GET';
 if (!empty($case['post'])) {
     $_SERVER['REQUEST_METHOD'] = 'POST';
-    $_GET['action'] = 'test';
+    $_GET['action'] = isset($case['action']) ? $case['action'] : 'test';
     if ($case['token'] !== null) {
         $_POST['securityToken'] = $case['token'];
     }
@@ -79,7 +83,16 @@ function zen_draw_form($name, $action, $params = '', $method = 'post')
         . ($method === 'post' ? '<input type="hidden" name="securityToken" value="' . $_SESSION['securityToken'] . '">' : '');
 }
 class FakeDbResult { public $EOF = false; public $fields = array('configuration_group_id' => 42); }
-class FakeDb { public function Execute($sql) { return new FakeDbResult(); } }
+function zen_db_input($s) { return addslashes((string) $s); }
+class FakeDb
+{
+    public function Execute($sql)
+    {
+        // Every statement the page runs, so a test can see what it wrote.
+        echo "<!-- SQL: " . htmlspecialchars($sql, ENT_QUOTES) . " -->\n";
+        return new FakeDbResult();
+    }
+}
 $db = new FakeDb();
 
 // application_top.php, admin_html_head.php, header.php, footer.php, application_bottom.php

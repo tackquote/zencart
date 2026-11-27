@@ -240,7 +240,7 @@ if ($tackConnectorResource === '' ) {
     // any store data — the caller is already authenticated at this point.
     tack_connector_respond(200, array(
         'connector' => 'tackquote-zencart',
-        'version'   => '1.1.1',
+        'version'   => '1.2.0',
         'routes'    => array('GET /products', 'GET /orders', 'GET /orders/{id}', 'POST /orders'),
     ));
 }
