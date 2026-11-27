@@ -3,8 +3,10 @@
  * TackQuote for Zen Cart: admin "Test connection" page.
  *
  * Calls TackApiClient::checkConnection() with the saved TACK_API_URL / TACK_API_KEY
- * and shows the verdict. It reads settings and sends one GET to TackQuote; it writes
- * nothing.
+ * and shows the verdict: one GET to TackQuote, nothing written. Since 1.2.0 its "Load my
+ * forms" button (also a token-checked POST) asks TackQuote for the General forms list and
+ * WRITES it to the configuration table (TACK_GENERAL_FORMS and TACK_GENERAL_FORMS_UNTIL,
+ * hidden group 6), inserting those two rows the first time.
  *
  * Built the way Zen Cart's own admin pages are (admin/server_info.php): application_top,
  * admin_html_head.php (Zen Cart 1.5.7+), header.php, footer.php, application_bottom.php.
