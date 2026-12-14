@@ -33,6 +33,34 @@ built by `bash scripts/package.sh` (writes `dist/tack-zencart.zip`).
 This repository is build/source only. No Zen Cart plugin-directory listing
 is claimed.
 
+> **New in 1.3.0 — Connect with TackQuote, no key to copy.** Tools ▸ TackQuote Test
+> connection has a **Connect with TackQuote** button. It sends you to TackQuote to sign in (or
+> create a workspace, with no email-confirmation step), you approve, and you come back to the same
+> admin page with the plugin's API key saved in `TACK_API_KEY` (exactly where a pasted key goes)
+> and tested. The key carries `quotes:write` only, is named `Zen Cart plugin (Connect) - <store
+> host>` in TackQuote under Settings > Developer > API Keys, and counts as one of your TackQuote
+> plan's storefronts, all stores and plugins together (the Free plan includes one, so it works on
+> Free while it is your only connected store). Pressing Connect again for the same store
+> replaces its key. Pasting a key under Configuration ▸ TackQuote keeps working exactly as before.
+> **Disconnect** clears the key and, when Connect issued it, revokes it in TackQuote
+> (`POST /integrations/zencart/plugin-key/revoke`, used only when the ping lists
+> `plugin_key_revoke`). Copy the new `includes/classes/tack_connect.php` with the other files.
+> (Version 1.2.0 is held for the General forms release; this one is numbered after it.)
+>
+> How it is kept safe: the store must be https (plain http only on a local development host);
+> the Connect and Disconnect buttons are POST forms carrying the admin `securityToken`; a PKCE
+> S256 verifier and a random `state` stay in **your admin session** (only the state's SHA-256 is
+> kept) and are used once, so the return page finishes only in the admin session that pressed the
+> button; the browser is sent only to TackQuote's Zen Cart consent page for the request TackQuote
+> just opened; the one-time code is exchanged server to server and is useless without the
+> verifier; and the return URL is this admin page
+> (`<admin folder>/index.php?cmd=tack_quote_connection&action=connect_callback`), which TackQuote
+> accepts only on your store's host with your admin one folder under the store. Zen Cart's admin
+> session cookie is `SameSite=Lax` by default, which is what lets the return from TackQuote arrive
+> signed in; a store that set `COOKIE_SAMESITE` to `strict` lands on the admin login instead and
+> should paste a key. Needs Zen Cart 1.5.7 or later and TackQuote with
+> `/v1/storefront-connect/zencart` (an older server answers 404 and the page says to paste a key).
+
 > **New in 1.1.1 — the API key check no longer passes a wrong key.**
 > `TackApiClient::testConnection()` calls `GET /integrations/zencart/ping`, which
 > TackQuote authenticates with the API key. It used to fall back to `GET /health`
@@ -100,6 +128,7 @@ tack-zencart/
     ├── tack-connector/.htaccess          Sub-path rewrite + Authorization passthrough
     └── includes/
         ├── classes/tack_api_client.php                         API client (cURL)
+        ├── classes/tack_connect.php                            Connect with TackQuote (1.3.0)
         └── templates/template_default/
             ├── templates/tpl_tack_quote_button.php  Button + modal template partial
             ├── css/tack_quote_button.css
@@ -123,7 +152,8 @@ In this repository the same files sit flat at the repository root
    - `tack-connector/` (the whole folder, **including the hidden `.htaccess`**)
      → your store root, so it sits at `{store}/tack-connector/`. Only needed if
      you want catalog/order sync; skip it for the quote button alone.
-   - `includes/classes/tack_api_client.php` → your store's `includes/classes/`.
+   - `includes/classes/tack_api_client.php` and `includes/classes/tack_connect.php`
+     → your store's `includes/classes/`.
    - `admin/` → **your admin folder** (Zen Cart asks you to rename `admin` at
      install, so it is rarely called `admin`): `tack_quote_connection.php` goes in that
      folder, and the four `includes/...` files into the matching folders under its
