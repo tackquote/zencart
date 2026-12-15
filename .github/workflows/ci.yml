@@ -35,6 +35,7 @@ jobs:
       - name: Run tests
         run: |
           php tests/ConnectionTest.php
+          php tests/ConnectFlowTest.php
           php tests/AdminPageTest.php
           php tests/SqlPatchPrefixTest.php
 

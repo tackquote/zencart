@@ -95,6 +95,38 @@ preg_match("/'version'\s*=>\s*'([0-9.]+)'/", file_get_contents(__DIR__ . '/../ta
 check('User-Agent is TackQuote-ZenCart/<module version>, equal to tack-connector\'s version',
     isset($cv[1]) && $r['ua'] === 'TackQuote-ZenCart/' . $cv[1]);
 
+// ── Connect with TackQuote (1.3.0) ──────────────────────────────────────────
+$r = page(array('apiUrl' => $api . '/v1', 'apiKey' => ''));
+check('Connect: GET shows the Connect form with the securityToken and no Disconnect without a key',
+    strpos($r['html'], 'action="index.php?cmd=tack_quote_connection&action=connect" method="post"') !== false
+    && strpos($r['html'], 'action=disconnect') === false && $r['requests'] === '');
+$r = page(array('apiUrl' => $api . '/v1', 'apiKey' => 'good_key'));
+check('Connect: Disconnect is offered once a key is saved', strpos($r['html'], 'action="index.php?cmd=tack_quote_connection&action=disconnect" method="post"') !== false);
+
+$r = page(array('apiUrl' => $api . '/v1', 'post' => true, 'action' => 'connect', 'token' => 'forged'));
+check('Connect: a POST with a wrong securityToken asks TackQuote nothing', strpos($r['html'], 'session expired') !== false && $r['requests'] === '');
+
+$r = page(array('apiUrl' => $api . '/v1', 'post' => true, 'action' => 'connect'));
+$sent = json_decode((string) @file_get_contents($log . '.body'), true);
+check('Connect: start asks TackQuote for a request and redirects to its consent page',
+    strpos($r['html'], 'REDIRECT https://app.tackquote.com/auth/connect/zencart?request=zcr_AAAAAAAAAAAAAAAAAAAAAA') !== false
+    && $r['requests'] === 'POST /v1/storefront-connect/zencart/requests');
+check('Connect: start sends the store, the admin and this page as the return, with an S256 challenge',
+    is_array($sent) && $sent['siteUrl'] === 'https://shop.example/' && $sent['adminUrl'] === 'https://shop.example/myadmin42/'
+    && $sent['redirectUri'] === 'https://shop.example/myadmin42/index.php?cmd=tack_quote_connection&action=connect_callback'
+    && $sent['codeChallengeMethod'] === 'S256' && preg_match('/^[A-Za-z0-9_-]{43}$/', $sent['codeChallenge']) === 1);
+check('Connect: the pending connect is in the admin session, with only the state hash',
+    strpos($r['html'], '"tack_quote_connect_pending":{"v":1') !== false
+    && is_array($sent) && strpos($r['html'], $sent['state']) === false && strpos($r['html'], hash('sha256', $sent['state'])) !== false);
+
+$r = page(array('apiUrl' => $api . '/v1', 'post' => true, 'action' => 'connect', 'catalogServer' => 'http://shop.example', 'adminServer' => 'http://shop.example'));
+check('Connect: a public http store is refused before TackQuote is asked', strpos($r['html'], 'needs your store to use https') !== false && $r['requests'] === '');
+
+$r = page(array('apiUrl' => $api . '/v1', 'action' => 'connect_callback', 'get' => array('code' => str_repeat('c', 43), 'state' => str_repeat('s', 43))));
+check('Connect: a return with no pending connect (another session, a replay) exchanges nothing and leaves the callback URL',
+    strpos($r['html'], 'REDIRECT index.php?cmd=tack_quote_connection') !== false
+    && strpos($r['html'], 'could not be verified') !== false && $r['requests'] === '');
+
 // A non-English admin: Zen Cart loads no TackQuote language file, the init script fills in English.
 $r = page(array('apiUrl' => $api . '/v1', 'apiKey' => 'good_key', 'language' => 'french', 'menuOnly' => true));
 check('non-English admin: both menu labels and the page filename are defined (menu rows listed)',

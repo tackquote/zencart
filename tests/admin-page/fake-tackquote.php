@@ -26,6 +26,13 @@ if ($path === '/v1/integrations/zencart/ping') {
     }
     return true;
 }
+// Connect with TackQuote (1.3.0): tack `/v1/storefront-connect/zencart/*` answer shapes.
+if ($path === '/v1/storefront-connect/zencart/requests' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    file_put_contents(getenv('TACK_FAKE_LOG') . '.body', (string) file_get_contents('php://input'));
+    http_response_code(201);
+    echo '{"requestId":"zcr_AAAAAAAAAAAAAAAAAAAAAA","connectUrl":"https://app.tackquote.com/auth/connect/zencart?request=zcr_AAAAAAAAAAAAAAAAAAAAAA","expiresIn":900}';
+    return true;
+}
 http_response_code(404);
 echo '{"statusCode":404,"code":"NOTFOUND","message":"Cannot GET ' . $path . '"}';
 return true;
