@@ -97,6 +97,19 @@ is claimed.
 > described the token as "a Bearer token you generate on your side" for a
 > companion the merchant was expected to write. It now ships here.
 
+## Requirements
+
+- **Zen Cart 1.5.7 or later**, including the 2.x line. The current Zen Cart release is
+  **2.2.3** (2026-12-20, a security patch on top of 2.2.2; patches 2.1.1 and 2.0.2 came out
+  the same day). Source: the `zencart/zencart` GitHub releases.
+- **PHP**: whatever your Zen Cart version accepts. The 2.2.3 installer refuses PHP below
+  8.2.0 and from 8.6 up, and recommends 8.4 (`zc_install/includes/systemChecks.yml` at the
+  `v2.2.3` tag). The 2.2.3 release notes also say "PHP 8.6 support". This module's PHP files
+  lint clean on PHP 8.5 with every deprecation reported, and the API client no longer calls
+  `curl_close()` on PHP 8 (it has done nothing since 8.0 and PHP 8.5 deprecates it).
+- Not yet run on a live 2.2.3 store. The SQL patch was written against the v1.5.8a schema
+  (see Installation); check it on 2.2.3 before relying on it there.
+
 ## What's in the release zip
 
 `tack-zencart.zip` unpacks to a single top-level folder. **Only what is inside
