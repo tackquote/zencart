@@ -1,6 +1,6 @@
 <?php
 /**
- * TackQuote for Zen Cart: "TackQuote form" sidebox (1.2.0).
+ * TackQuote for Zen Cart: "TackQuote form" sidebox (1.4.0).
  *
  * Turn it on under Tools > Layout Boxes Controller (sideboxes/tack_quote_form.php) and name
  * the form in Configuration > TackQuote > "Form in the TackQuote form sidebox". Renders

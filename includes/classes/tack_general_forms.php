@@ -1,6 +1,6 @@
 <?php
 /**
- * TackQuote for Zen Cart: General forms on the storefront (1.2.0).
+ * TackQuote for Zen Cart: General forms on the storefront (1.4.0).
  *
  * A General form is a form the seller builds in TackQuote (Forms) for any purpose. The
  * store never renders or submits one itself: it FRAMES the form's hosted page from the

@@ -21,7 +21,7 @@ if (!defined('DIR_WS_INCLUDES') && !defined('TACK_QUOTE_STANDALONE_TEST')) {
 class TackApiClient
 {
     /** This module's version, sent in the User-Agent. Keep equal to tack-connector/index.php's `version`. */
-    const VERSION = '1.2.0';
+    const VERSION = '1.4.0';
 
     /** @var string */
     protected $baseUrl;
@@ -94,13 +94,7 @@ class TackApiClient
 
         $url = ($base === null ? $this->baseUrl : $base) . $path;
 
-        $headers = array(
-            'Authorization: Bearer ' . $this->apiKey,
-            'X-Api-Key: ' . $this->apiKey,
-            'Content-Type: application/json',
-            'Accept: application/json',
-            'User-Agent: TackQuote-ZenCart/' . self::VERSION,
-        );
+        $headers = $this->headers();
 
         $ch = curl_init($url);
         curl_setopt($ch, CURLOPT_CUSTOMREQUEST, $method);
@@ -117,13 +111,56 @@ class TackApiClient
         $errno = curl_errno($ch);
         $error = curl_error($ch);
         $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
+        // curl_close() has done nothing since PHP 8.0 (the handle is an object freed with
+        // $ch) and PHP 8.5 deprecates it, so it runs only where it still frees the handle.
+        if (PHP_VERSION_ID < 80000) {
+            curl_close($ch);
+        }
 
         if ($errno) {
             return array('error' => sprintf('Connection error: %s', $error), 'status' => 0, 'body' => '');
         }
 
         return array('error' => null, 'status' => $httpCode, 'body' => (string) $response);
+    }
+
+    /**
+     * The headers every call sends: the API key both ways TackQuote accepts it, JSON, and
+     * the User-Agent naming this module's version. No key (the two "Connect with TackQuote"
+     * calls, which run before a key exists): no auth header at all, never an empty Bearer.
+     *
+     * @return array<int, string>
+     */
+    protected function headers()
+    {
+        $headers = array(
+            'Content-Type: application/json',
+            'Accept: application/json',
+            'User-Agent: TackQuote-ZenCart/' . self::VERSION,
+        );
+        if ($this->apiKey !== '') {
+            array_unshift($headers, 'Authorization: Bearer ' . $this->apiKey, 'X-Api-Key: ' . $this->apiKey);
+        }
+
+        return $headers;
+    }
+
+    /**
+     * One call for "Connect with TackQuote" (tack_connect.php), with or without a key,
+     * keeping the status and TackQuote's own message. `status` 0 = no answer at all.
+     * Never logs: the exchange answer carries the plaintext API key.
+     *
+     * @return array{status: int, data: array, message: string}
+     */
+    public function connectCall($method, $path, $body = null)
+    {
+        $result = $this->exchange($method, $path, $body);
+
+        return array(
+            'status' => $result['status'],
+            'data' => $result['error'] === null ? $result['data'] : array(),
+            'message' => $result['status'] !== 0 && $result['error'] !== null ? $result['error'] : '',
+        );
     }
 
     /**
@@ -313,7 +350,7 @@ class TackApiClient
     }
 
     /**
-     * The seller's TackQuote General forms (1.2.0): `{forms: [{id, name, slug, embedUrl}]}`.
+     * The seller's TackQuote General forms (1.4.0): `{forms: [{id, name, slug, embedUrl}]}`.
      *
      * UNVERIFIED until the TackQuote side of `GET /integrations/zencart/general-forms`
      * ships (contract from the TackQuote team). Asked only from the admin page, at most

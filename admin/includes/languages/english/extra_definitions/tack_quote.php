@@ -43,3 +43,40 @@ foreach ($tackQuoteAdminText as $tackQuoteKey => $tackQuoteText) {
     }
 }
 unset($tackQuoteAdminText, $tackQuoteKey, $tackQuoteText);
+
+// ── Connect with TackQuote (1.3.0) ─────────────────────────────────────────
+// Guarded like the block above: a translated file loaded first always wins.
+$tackQuoteConnectText = array(
+    'TACK_QUOTE_CONNECT_HEADING' => 'Connect with TackQuote',
+    'TACK_QUOTE_CONNECT_INTRO' => 'Sign in to TackQuote (or create a free workspace) and approve: TackQuote creates this plugin\'s API key and it is saved under Configuration > TackQuote, with nothing to copy. It counts as one of your TackQuote plan\'s storefronts. Your store must use https. You can still paste a key under Configuration > TackQuote instead.',
+    'TACK_QUOTE_BUTTON_CONNECT' => 'Connect with TackQuote',
+    'TACK_QUOTE_BUTTON_DISCONNECT' => 'Disconnect',
+    'TACK_QUOTE_TEXT_CONNECT_CONNECTED' => 'Connected to TackQuote. The connection test passed.',
+    'TACK_QUOTE_TEXT_CONNECT_CONNECTED_WORKSPACE' => 'Connected to TackQuote (workspace: %s). The connection test passed.',
+    'TACK_QUOTE_TEXT_CONNECT_CONNECTED_UNTESTED' => 'TackQuote sent an API key and it was saved, but the connection test did not pass.',
+    'TACK_QUOTE_TEXT_CONNECT_CANCELLED' => 'TackQuote was not connected. Nothing changed.',
+    'TACK_QUOTE_TEXT_CONNECT_UNVERIFIED' => 'TackQuote was not connected: this sign-in could not be verified, expired, or was already used. Nothing was changed. Press Connect with TackQuote again.',
+    'TACK_QUOTE_TEXT_CONNECT_NOT_FINISHED' => 'TackQuote was not connected: the sign-in did not finish. Nothing was changed. Press Connect with TackQuote again.',
+    'TACK_QUOTE_TEXT_CONNECT_NO_CODE' => 'TackQuote was not connected: the sign-in response carried no usable code. Nothing was changed. Press Connect with TackQuote again.',
+    'TACK_QUOTE_TEXT_CONNECT_NO_KEY' => 'TackQuote answered without a usable API key, so nothing was changed. Press Connect with TackQuote again, or paste an API key.',
+    'TACK_QUOTE_TEXT_CONNECT_NO_SETTING' => 'TackQuote sent an API key, but this store has no TackQuote API Key setting to save it in: run zc_install/install.sql first, then press Connect with TackQuote again.',
+    'TACK_QUOTE_TEXT_CONNECT_HTTPS_REQUIRED' => 'Connect needs your store to use https. Paste an API key instead, or switch your store to https.',
+    'TACK_QUOTE_TEXT_CONNECT_ADMIN_SHAPE' => 'Connect needs your Zen Cart admin to be one folder under your store address, on the same host. Paste an API key instead.',
+    'TACK_QUOTE_TEXT_CONNECT_BAD_CONSENT_URL' => 'TackQuote answered with a sign-in address this plugin will not open, so nothing was changed. Check the TackQuote API URL, or paste an API key instead.',
+    'TACK_QUOTE_TEXT_CONNECT_UNREACHABLE' => 'Could not reach TackQuote, so nothing was changed. Check the TackQuote API URL, then try again in a few minutes.',
+    'TACK_QUOTE_TEXT_CONNECT_UNSUPPORTED' => 'This TackQuote server does not support Connect with TackQuote for Zen Cart. Paste an API key instead.',
+    'TACK_QUOTE_TEXT_CONNECT_BUSY' => 'TackQuote is busy or unavailable right now, so nothing was changed. Try again in a few minutes.',
+    'TACK_QUOTE_TEXT_CONNECT_PLAN' => 'TackQuote did not connect this store: your TackQuote plan does not allow it. Nothing was changed on this store.',
+    'TACK_QUOTE_TEXT_CONNECT_REFUSED_START' => 'TackQuote refused to start connecting this store, so nothing was changed.',
+    'TACK_QUOTE_TEXT_CONNECT_REFUSED_CODE' => 'TackQuote refused the sign-in code: it is invalid, expired or already used. Nothing was changed.',
+    'TACK_QUOTE_TEXT_DISCONNECT_NOTHING' => 'No API key is saved, so there was nothing to disconnect.',
+    'TACK_QUOTE_TEXT_DISCONNECT_REVOKED' => 'Disconnected. The API key was removed from this store and revoked in TackQuote.',
+    'TACK_QUOTE_TEXT_DISCONNECT_PASTED' => 'Disconnected. The pasted API key was removed from this store. It keeps working in TackQuote until you revoke it there under Settings > Developer > API Keys.',
+    'TACK_QUOTE_TEXT_DISCONNECT_UNCONFIRMED' => 'Disconnected on this store, but TackQuote did not confirm the key was revoked. Revoke it in TackQuote under Settings > Developer > API Keys.',
+);
+foreach ($tackQuoteConnectText as $tackQuoteKey => $tackQuoteText) {
+    if (!defined($tackQuoteKey)) {
+        define($tackQuoteKey, $tackQuoteText);
+    }
+}
+unset($tackQuoteConnectText, $tackQuoteKey, $tackQuoteText);

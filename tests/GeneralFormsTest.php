@@ -1,6 +1,6 @@
 <?php
 /**
- * TackQuote General forms (1.2.0): link rules, the saved-list lookup, the frame, the
+ * TackQuote General forms (1.4.0): link rules, the saved-list lookup, the frame, the
  * storefront function and the sidebox. Self-contained (no Zen Cart, no network).
  *
  * Mutations (applied, red, restored):

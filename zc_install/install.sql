@@ -72,7 +72,7 @@ SELECT
   configuration_group_id, 5, now(), NULL, NULL
 FROM configuration_group WHERE configuration_group_title = 'TackQuote';
 
--- 1.2.0: which TackQuote General form the "TackQuote form" sidebox shows. The saved
+-- 1.4.0: which TackQuote General form the "TackQuote form" sidebox shows. The saved
 -- form list itself (TACK_GENERAL_FORMS, TACK_GENERAL_FORMS_UNTIL) is written by the
 -- admin page Tools > TackQuote Test connection when you press Load my forms.
 INSERT INTO configuration

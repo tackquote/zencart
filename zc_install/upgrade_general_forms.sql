@@ -1,6 +1,6 @@
--- TackQuote for Zen Cart: upgrade patch for 1.2.0 (TackQuote General forms). Adds ONLY the
+-- TackQuote for Zen Cart: upgrade patch for 1.4.0 (TackQuote General forms). Adds ONLY the
 -- "Form in the TackQuote form sidebox" setting to a store that ran install.sql before
--- 1.2.0. Safe to re-run: guarded by NOT EXISTS on the key. Requires the "TackQuote"
+-- 1.4.0. Safe to re-run: guarded by NOT EXISTS on the key. Requires the "TackQuote"
 -- configuration group from install.sql. The define-page function and the admin page's
 -- "Load my forms" button work without it; only the sidebox needs it.
 -- Each SELECT sits on its own line ON PURPOSE (see install.sql: Tools > Install SQL

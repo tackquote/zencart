@@ -1,6 +1,6 @@
 <?php
 /**
- * TackQuote for Zen Cart: show one of your TackQuote General forms (1.2.0).
+ * TackQuote for Zen Cart: show one of your TackQuote General forms (1.4.0).
  *
  * In a define page (Tools > Define Pages Editor; define pages are PHP files) or any
  * template:  <?php echo tack_quote_general_form('contact-us'); ?>
