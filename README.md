@@ -99,6 +99,9 @@ is claimed.
 
 ## Requirements
 
+> **1.3.1 (2026-12-22):** no new features. The API client no longer calls `curl_close()` on
+> PHP 8 (PHP 8.5 deprecates it), and this section now names the current Zen Cart release.
+
 - **Zen Cart 1.5.7 or later**, including the 2.x line. The current Zen Cart release is
   **2.2.3** (2026-12-20, a security patch on top of 2.2.2; patches 2.1.1 and 2.0.2 came out
   the same day). Source: the `zencart/zencart` GitHub releases.
