@@ -21,7 +21,7 @@ if (!defined('DIR_WS_INCLUDES') && !defined('TACK_QUOTE_STANDALONE_TEST')) {
 class TackApiClient
 {
     /** This module's version, sent in the User-Agent. Keep equal to tack-connector/index.php's `version`. */
-    const VERSION = '1.3.0';
+    const VERSION = '1.3.1';
 
     /** @var string */
     protected $baseUrl;
@@ -111,7 +111,11 @@ class TackApiClient
         $errno = curl_errno($ch);
         $error = curl_error($ch);
         $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
+        // curl_close() has done nothing since PHP 8.0 (the handle is an object freed with
+        // $ch) and PHP 8.5 deprecates it, so it runs only where it still frees the handle.
+        if (PHP_VERSION_ID < 80000) {
+            curl_close($ch);
+        }
 
         if ($errno) {
             return array('error' => sprintf('Connection error: %s', $error), 'status' => 0, 'body' => '');
