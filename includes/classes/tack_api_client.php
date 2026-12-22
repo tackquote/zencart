@@ -352,9 +352,9 @@ class TackApiClient
     /**
      * The seller's TackQuote General forms (1.4.0): `{forms: [{id, name, slug, embedUrl}]}`.
      *
-     * UNVERIFIED until the TackQuote side of `GET /integrations/zencart/general-forms`
-     * ships (contract from the TackQuote team). Asked only from the admin page, at most
-     * once in five minutes; never on a shopper's request.
+     * Served by TackQuote's ZenCartGeneralFormsPluginController (API key, no scope; checked
+     * against tack main 2026-12-23). Asked only from the admin page, when Load my forms is
+     * pressed; never on a shopper's request.
      *
      * @return array{status: int, data: array, error: string|null}
      */

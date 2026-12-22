@@ -7,8 +7,9 @@
  * TackQuote website, which runs the spam check, the limits and the submission. Nothing a
  * visitor types reaches Zen Cart, and no storefront endpoint is added for it.
  *
- * The list comes from `GET /integrations/zencart/general-forms` (UNVERIFIED until the
- * TackQuote side ships; contract `{forms: [{id, name, slug, embedUrl}]}`), asked only from
+ * The list comes from `GET /integrations/zencart/general-forms` (tack
+ * ZenCartGeneralFormsPluginController, ApiKeyGuard, no scope; answers
+ * `{forms: [{id, name, slug, embedUrl}]}`), asked only from
  * the admin page Tools > TackQuote Test connection, at most once in five minutes. Each
  * successful read is SAVED (configuration key TACK_GENERAL_FORMS, hidden group 6), and the
  * storefront renders a form by its slug from that saved list (Zen Cart defines every
