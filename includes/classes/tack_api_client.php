@@ -21,7 +21,7 @@ if (!defined('DIR_WS_INCLUDES') && !defined('TACK_QUOTE_STANDALONE_TEST')) {
 class TackApiClient
 {
     /** This module's version, sent in the User-Agent. Keep equal to tack-connector/index.php's `version`. */
-    const VERSION = '1.3.1';
+    const VERSION = '1.4.0';
 
     /** @var string */
     protected $baseUrl;
@@ -347,6 +347,27 @@ class TackApiClient
     public function testConnection()
     {
         return self::connectionMessage($this->checkConnection());
+    }
+
+    /**
+     * The seller's TackQuote General forms (1.4.0): `{forms: [{id, name, slug, embedUrl}]}`.
+     *
+     * Served by TackQuote's ZenCartGeneralFormsPluginController (API key, no scope; checked
+     * against tack main 2026-12-23). Asked only from the admin page, when Load my forms is
+     * pressed; never on a shopper's request.
+     *
+     * @return array{status: int, data: array, error: string|null}
+     */
+    public function getGeneralForms()
+    {
+        if ($this->apiKey === '') {
+            return array('status' => 0, 'data' => array(), 'error' => 'No TackQuote API key configured.');
+        }
+        if (!function_exists('curl_init')) {
+            return array('status' => 0, 'data' => array(), 'error' => 'PHP cURL extension is not available on this server.');
+        }
+
+        return $this->exchange('GET', '/integrations/zencart/general-forms');
     }
 
     /**

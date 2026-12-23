@@ -26,6 +26,16 @@ if ($path === '/v1/integrations/zencart/ping') {
     }
     return true;
 }
+if ($path === '/v1/integrations/zencart/general-forms') {
+    if ($key === 'good_key') {
+        echo '{"forms":[{"id":"0f8fad5b-d9cb-469f-a165-70867728950e","name":"Contact <b>us</b>","slug":"contact-us","embedUrl":"https://tackquote.com/f/acme/contact-us?embed=1"},'
+            . '{"id":"7c9e6679-7425-40de-944b-e07fc1f90ae7","name":"Bad","slug":"x","embedUrl":"https://evil.example/f/acme/x?embed=1"}]}';
+    } else {
+        http_response_code(401);
+        echo '{"statusCode":401,"code":"api_key_invalid","message":"Invalid API key"}';
+    }
+    return true;
+}
 // Connect with TackQuote (1.3.0): tack `/v1/storefront-connect/zencart/*` answer shapes.
 if ($path === '/v1/storefront-connect/zencart/requests' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     file_put_contents(getenv('TACK_FAKE_LOG') . '.body', (string) file_get_contents('php://input'));

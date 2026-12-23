@@ -72,6 +72,22 @@ SELECT
   configuration_group_id, 5, now(), NULL, NULL
 FROM configuration_group WHERE configuration_group_title = 'TackQuote';
 
+-- 1.4.0: which TackQuote General form the "TackQuote form" sidebox shows. The saved
+-- form list itself (TACK_GENERAL_FORMS, TACK_GENERAL_FORMS_UNTIL) is written by the
+-- admin page Tools > TackQuote Test connection when you press Load my forms.
+INSERT INTO configuration
+  (configuration_title, configuration_key, configuration_value, configuration_description,
+   configuration_group_id, sort_order, date_added, use_function, set_function)
+SELECT
+  'Form in the TackQuote form sidebox', 'TACK_GENERAL_FORM_SIDEBOX', '',
+  'The link name (slug) of one of your TackQuote forms, as listed on Tools > TackQuote Test connection after Load my forms. The "TackQuote form" sidebox (Tools > Layout Boxes Controller) shows it. Empty = the sidebox shows nothing.',
+  cg.configuration_group_id, 6, now(), NULL, NULL
+FROM configuration_group cg
+WHERE cg.configuration_group_title = 'TackQuote'
+  AND NOT EXISTS (
+    SELECT 1 FROM configuration c WHERE c.configuration_key = 'TACK_GENERAL_FORM_SIDEBOX'
+  );
+
 -- Admin menu entries (Zen Cart 1.5.0+ builds the admin menu ONLY from `admin_pages`;
 -- zen_get_admin_pages() lists a row when its main_page and language_key constants
 -- are defined). Both are guarded by NOT EXISTS on the page key, so this is safe to re-run.

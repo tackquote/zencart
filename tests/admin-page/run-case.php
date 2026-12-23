@@ -14,6 +14,10 @@ define('DIR_WS_INCLUDES', 'includes/');
 define('DIR_FS_CATALOG', $repo . '/');
 define('HTML_PARAMS', 'dir="ltr" lang="en"');
 define('TABLE_CONFIGURATION_GROUP', 'configuration_group');
+define('TABLE_CONFIGURATION', 'configuration');
+if (isset($case['savedForms'])) {
+    define('TACK_GENERAL_FORMS', $case['savedForms']);
+}
 define('FILENAME_CONFIGURATION', 'configuration');
 define('TACK_API_URL', $case['apiUrl']);
 define('TACK_API_KEY', $case['apiKey']);
@@ -84,7 +88,6 @@ define('DIR_WS_CATALOG', '/');
 define('HTTP_SERVER', isset($case['adminServer']) ? $case['adminServer'] : 'https://shop.example');
 define('DIR_WS_ADMIN', '/myadmin42/');
 define('STORE_NAME', 'Example Shop');
-define('TABLE_CONFIGURATION', 'configuration');
 
 function zen_output_string_protected($s) { return htmlspecialchars((string) $s, ENT_COMPAT, 'UTF-8'); }
 function zen_href_link($page, $params = '') { return 'index.php?cmd=' . $page . ($params === '' ? '' : '&' . $params); }
@@ -108,6 +111,8 @@ class FakeDb
         if (getenv('TACK_SQL_LOG')) {
             file_put_contents(getenv('TACK_SQL_LOG'), $sql . "\n", FILE_APPEND);
         }
+        // Every statement the page runs, so a test can see what it wrote.
+        echo "<!-- SQL: " . htmlspecialchars($sql, ENT_QUOTES) . " -->\n";
         return new FakeDbResult();
     }
 }

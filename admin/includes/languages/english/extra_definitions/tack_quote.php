@@ -27,6 +27,15 @@ $tackQuoteAdminText = array(
     'TACK_QUOTE_TEXT_NOT_CONNECTED' => 'Not connected:',
     'TACK_QUOTE_TEXT_CLIENT_MISSING' => 'The TackQuote API client is missing: copy includes/classes/tack_api_client.php from the TackQuote release into your store.',
     'TACK_QUOTE_TEXT_TOKEN_INVALID' => 'Your admin session expired. Reload the page and test again.',
+    'TACK_QUOTE_FORMS_HEADING' => 'TackQuote forms on your pages',
+    'TACK_QUOTE_FORMS_INTRO' => 'Show a form you built in TackQuote (Forms) on your store: paste its line into a define page (Tools > Define Pages Editor) or a template, or name it in Configuration > TackQuote for the "TackQuote form" sidebox. The form opens from TackQuote inside the page, and TackQuote checks and receives every submission. Load your forms again after you add one in TackQuote.',
+    'TACK_QUOTE_FORMS_COL_NAME' => 'Form',
+    'TACK_QUOTE_FORMS_COL_SNIPPET' => 'Paste into a define page or template',
+    'TACK_QUOTE_BUTTON_FORMS' => 'Load my forms from TackQuote',
+    'TACK_QUOTE_TEXT_FORMS_LOADED' => 'Your TackQuote forms are loaded and saved for the storefront.',
+    'TACK_QUOTE_TEXT_FORMS_KEY_REJECTED' => 'TackQuote rejected this API key. Check it in TackQuote under Settings > Developer > API keys.',
+    'TACK_QUOTE_TEXT_FORMS_MISSING' => 'This TackQuote server does not list General forms yet. Try again after TackQuote is updated.',
+    'TACK_QUOTE_TEXT_FORMS_SHAPE' => 'TackQuote answered the form list in a shape this plugin does not read. Update the plugin, or try again later.',
 );
 foreach ($tackQuoteAdminText as $tackQuoteKey => $tackQuoteText) {
     if (!defined($tackQuoteKey)) {

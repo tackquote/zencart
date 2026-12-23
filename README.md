@@ -33,6 +33,33 @@ built by `bash scripts/package.sh` (writes `dist/tack-zencart.zip`).
 This repository is build/source only. No Zen Cart plugin-directory listing
 is claimed.
 
+> **New in 1.4.0 — your TackQuote forms on your pages.** A General form is a form you
+> build in TackQuote under Forms, for any purpose. The store now shows one by framing its
+> hosted page from the TackQuote website, which runs the form, its spam check and its
+> limits, and receives the submission; nothing a visitor types reaches Zen Cart and no
+> storefront endpoint is added. On **Tools ▸ TackQuote Test connection**, press **Load my
+> forms from TackQuote** (`GET /integrations/zencart/general-forms`, only on that press;
+> TackQuote's route needs no scope, so a key from Connect works too): the list is saved (configuration key
+> `TACK_GENERAL_FORMS`, hidden group 6) and shown with one line per form to paste into a
+> define page (Tools ▸ Define Pages Editor) or a template:
+> `<?php echo tack_quote_general_form('contact-us'); ?>`. The **TackQuote form** sidebox
+> (Tools ▸ Layout Boxes Controller) shows the form named in **Configuration ▸ TackQuote ▸
+> Form in the TackQuote form sidebox** (new setting: run `zc_install/upgrade_general_forms.sql`
+> on a store that ran `install.sql` before 1.4.0). The storefront never asks TackQuote; it
+> renders only a saved form, its link checked again on every render (https, the website
+> host that belongs to the API URL — `api.tackquote.com` gives `tackquote.com`; an API URL
+> that is not `api.<host>` allows tackquote.com and its subdomains — `/f/<workspace>/<form>`,
+> the query exactly `embed=1`), escaped with `zen_output_string_protected()`. The iframe is
+> sandboxed (`allow-scripts allow-forms allow-same-origin allow-popups`), lazy, sends only the
+> origin as referrer, and grows with the form through a listener that accepts only its own
+> iframe and TackQuote's origin, type `tackquote:form-height`, a finite height clamped to
+> 100 to 10,000 px. New files: `includes/classes/tack_general_forms.php`,
+> `includes/functions/extra_functions/tack_quote_general_forms.php`,
+> `includes/modules/sideboxes/tack_quote_form.php`,
+> `includes/templates/template_default/sideboxes/tpl_tack_quote_form.php`,
+> `includes/languages/english/extra_definitions/tack_quote_form.php`. Test:
+> `php tests/GeneralFormsTest.php`.
+>
 > **New in 1.3.0 — Connect with TackQuote, no key to copy.** Tools ▸ TackQuote Test
 > connection has a **Connect with TackQuote** button. It sends you to TackQuote to sign in (or
 > create a workspace, with no email-confirmation step), you approve, and you come back to the same
@@ -45,7 +72,7 @@ is claimed.
 > **Disconnect** clears the key and, when Connect issued it, revokes it in TackQuote
 > (`POST /integrations/zencart/plugin-key/revoke`, used only when the ping lists
 > `plugin_key_revoke`). Copy the new `includes/classes/tack_connect.php` with the other files.
-> (Version 1.2.0 is held for the General forms release; this one is numbered after it.)
+> (Version 1.2.0 was held for General forms, which shipped as 1.4.0.)
 >
 > How it is kept safe: the store must be https (plain http only on a local development host);
 > the Connect and Disconnect buttons are POST forms carrying the admin `securityToken`; a PKCE
@@ -128,8 +155,10 @@ tack-zencart/
 │   ├── uninstall.sql                    Removes them
 │   ├── upgrade_connector.sql            Adds ONLY the new connector token, for
 │   │                                    stores that ran install.sql before 1.1.0
-│   └── upgrade_admin_page.sql           Adds ONLY the admin menu entries, for
-│                                        stores that ran install.sql before 1.1.1
+│   ├── upgrade_admin_page.sql           Adds ONLY the admin menu entries, for
+│   │                                    stores that ran install.sql before 1.1.1
+│   └── upgrade_general_forms.sql        Adds ONLY the sidebox form setting, for
+│                                        stores that ran install.sql before 1.4.0
 └── store-root/                          ← copy the CONTENTS of this folder into
     │                                      your Zen Cart docroot (not the folder itself)
     ├── admin/                           Rename to YOUR admin folder's name (see step 1)
@@ -145,8 +174,13 @@ tack-zencart/
     └── includes/
         ├── classes/tack_api_client.php                         API client (cURL)
         ├── classes/tack_connect.php                            Connect with TackQuote (1.3.0)
+        ├── classes/tack_general_forms.php                      1.4.0: General form link rules + frame
+        ├── functions/extra_functions/tack_quote_general_forms.php  1.4.0: tack_quote_general_form()
+        ├── modules/sideboxes/tack_quote_form.php               1.4.0: "TackQuote form" sidebox
+        ├── languages/english/extra_definitions/tack_quote_form.php  1.4.0: sidebox heading
         └── templates/template_default/
             ├── templates/tpl_tack_quote_button.php  Button + modal template partial
+            ├── sideboxes/tpl_tack_quote_form.php   1.4.0: sidebox template
             ├── css/tack_quote_button.css
             └── jscript/tack_quote_button.js
 ```
