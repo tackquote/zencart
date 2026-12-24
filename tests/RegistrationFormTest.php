@@ -14,6 +14,9 @@
  * Run: php tests/RegistrationFormTest.php   (exit 0 = all passed)
  */
 
+// Without this the client's bootstrap guard calls exit('...'), which exits 0 and makes
+// this file pass without running a single check.
+define('TACK_QUOTE_STANDALONE_TEST', true);
 require __DIR__ . '/../includes/classes/tack_api_client.php';
 require __DIR__ . '/../includes/classes/tack_registration_form.php';
 
