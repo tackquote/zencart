@@ -21,7 +21,7 @@ if (!defined('DIR_WS_INCLUDES') && !defined('TACK_QUOTE_STANDALONE_TEST')) {
 class TackApiClient
 {
     /** This module's version, sent in the User-Agent. Keep equal to tack-connector/index.php's `version`. */
-    const VERSION = '1.4.0';
+    const VERSION = '1.5.0';
 
     /** @var string */
     protected $baseUrl;
@@ -38,6 +38,25 @@ class TackApiClient
         $this->baseUrl = rtrim((string) $baseUrl, '/');
         $this->apiKey = (string) $apiKey;
     }
+
+    /**
+     * Seconds a call may take: 20 for a request someone waits on, 3 for the lifecycle
+     * notice (lane n10), so a slow TackQuote never holds up the admin.
+     *
+     * @var int
+     */
+    protected $timeout = 20;
+
+    /**
+     * The last non-2xx answer: `status` (0 = no answer) and TackQuote's machine `code`
+     * (`api_key_invalid` on a revoked key). Null after a 2xx.
+     *
+     * @var array|null
+     */
+    public $lastFailure = null;
+
+    /** The events `POST /integrations/zencart/plugin-lifecycle` accepts. */
+    const LIFECYCLE_EVENTS = 'installed,activated,deactivated,uninstalled';
 
     /** Outcomes of checkConnection(). */
     const CONNECTION_OK = 'ok';
@@ -100,7 +119,7 @@ class TackApiClient
         curl_setopt($ch, CURLOPT_CUSTOMREQUEST, $method);
         curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_TIMEOUT, 20);
+        curl_setopt($ch, CURLOPT_TIMEOUT, $this->timeout);
         curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
 
         if ($body !== null) {
@@ -180,6 +199,8 @@ class TackApiClient
     {
         $raw = $this->transport($method, $path, $body, $base);
         if ($raw['error'] !== null) {
+            $this->lastFailure = array('status' => 0, 'code' => '');
+
             return array('status' => 0, 'data' => array(), 'error' => $raw['error']);
         }
 
@@ -191,8 +212,15 @@ class TackApiClient
                 ? (is_array($data['message']) ? implode(', ', $data['message']) : (string) $data['message'])
                 : sprintf('TackQuote API returned HTTP %d.', $httpCode);
 
+            $this->lastFailure = array(
+                'status' => $httpCode,
+                'code' => is_array($data) && isset($data['code']) && is_string($data['code']) ? $data['code'] : '',
+            );
+
             return array('status' => $httpCode, 'data' => is_array($data) ? $data : array(), 'error' => $message);
         }
+
+        $this->lastFailure = null;
 
         return array('status' => $httpCode, 'data' => is_array($data) ? $data : array(), 'error' => null);
     }
@@ -383,5 +411,83 @@ class TackApiClient
     public function createQuoteRequest($payload)
     {
         return $this->request('POST', '/integrations/zencart/quote-requests', $payload);
+    }
+
+    /**
+     * The seller's registration policy (lane n10): `GET /integrations/zencart/registration-config`,
+     * the shape the Magento and WooCommerce routes answer. Null when there is none to use
+     * (an older TackQuote answers 404, or no answer); the form then shows its built-in fields.
+     *
+     * @return array|null
+     */
+    public function getRegistrationConfig()
+    {
+        if ($this->apiKey === '') {
+            return null;
+        }
+        $result = $this->withTimeoutCall(5, 'GET', '/integrations/zencart/registration-config', null);
+
+        return $result['error'] === null && isset($result['data']['mode']) ? $result['data'] : null;
+    }
+
+    /**
+     * Tell TackQuote the module was enabled, disabled or removed (lane n10):
+     * `POST /integrations/zencart/plugin-lifecycle` with `{event, pluginVersion}`, 3 s,
+     * never throws. Skipped when the ping's capability list is known and lacks
+     * `lifecycle` (an older TackQuote has no such route).
+     *
+     * @param string     $event
+     * @param array|null $capabilities The ping's `capabilities`, or null when unknown.
+     *
+     * @return bool
+     */
+    public function notifyLifecycle($event, $capabilities = null)
+    {
+        if ($this->apiKey === '' || !in_array($event, explode(',', self::LIFECYCLE_EVENTS), true)) {
+            return false;
+        }
+        if (is_array($capabilities) && !in_array('lifecycle', $capabilities, true)) {
+            return false;
+        }
+        $result = $this->withTimeoutCall(3, 'POST', '/integrations/zencart/plugin-lifecycle', array(
+            'event' => (string) $event,
+            'pluginVersion' => self::VERSION,
+        ));
+
+        return $result['error'] === null;
+    }
+
+    /**
+     * The ping's capability list, or null when it could not be read (3 s).
+     *
+     * @return array|null
+     */
+    public function capabilities()
+    {
+        if ($this->apiKey === '') {
+            return null;
+        }
+        $ping = $this->withTimeoutCall(3, 'GET', '/integrations/zencart/ping', null);
+        if ($ping['error'] !== null || !isset($ping['data']['capabilities']) || !is_array($ping['data']['capabilities'])) {
+            return null;
+        }
+
+        return array_values(array_filter($ping['data']['capabilities'], 'is_string'));
+    }
+
+    /**
+     * One exchange with another timeout, restoring the usual one afterwards.
+     *
+     * @return array{status: int, data: array, error: string|null}
+     */
+    protected function withTimeoutCall($seconds, $method, $path, $body)
+    {
+        $previous = $this->timeout;
+        $this->timeout = max(1, (int) $seconds);
+        try {
+            return $this->exchange($method, $path, $body);
+        } finally {
+            $this->timeout = $previous;
+        }
     }
 }
