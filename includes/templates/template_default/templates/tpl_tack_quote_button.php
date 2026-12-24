@@ -24,9 +24,32 @@ if (!defined('TACK_API_KEY') || TACK_API_KEY === '') {
     return;
 }
 
+if (function_exists('tack_quote_key_revoked') && tack_quote_key_revoked()) {
+    // TackQuote refused this key (lane n10 G5): every request would fail, so no button
+    // until Tools > TackQuote Test connection succeeds again.
+    return;
+}
+
 $tackProductId = isset($_GET['products_id']) ? (int) $_GET['products_id'] : 0;
 if (!$tackProductId) {
     return;
+}
+
+// Lane n10 G3: the seller's own questions for an individual request (this form has no
+// company input, so company-only details are not asked). '' when TackQuote has no policy.
+$tackRegistrationHtml = '';
+if (function_exists('tack_quote_registration_policy')) {
+    $tackPolicy = tack_quote_registration_policy();
+    if (is_array($tackPolicy)) {
+        $tackPolicy['requiredCompanyFields'] = array();
+        $tackPolicy['customFields'] = array_values(array_filter(
+            isset($tackPolicy['customFields']) && is_array($tackPolicy['customFields']) ? $tackPolicy['customFields'] : array(),
+            function ($field) {
+                return !is_array($field) || !isset($field['appliesTo']) || $field['appliesTo'] !== 'company';
+            }
+        ));
+        $tackRegistrationHtml = TackRegistrationForm::html($tackPolicy);
+    }
 }
 
 $tackButtonLabel = defined('TACK_BUTTON_LABEL') && TACK_BUTTON_LABEL !== ''
@@ -61,6 +84,11 @@ $tackButtonLabel = defined('TACK_BUTTON_LABEL') && TACK_BUTTON_LABEL !== ''
                 <label for="tackQuoteNote">Note (optional)</label>
                 <textarea id="tackQuoteNote" rows="3"></textarea>
             </div>
+            <?php if ($tackRegistrationHtml !== '') { ?>
+            <div class="tackQuoteRegistration" id="tackQuoteRegistration">
+                <?php echo $tackRegistrationHtml; // built and escaped by TackRegistrationForm::html() ?>
+            </div>
+            <?php } ?>
             <div class="tackQuoteError" id="tackQuoteError" style="display:none;"></div>
             <div class="tackQuoteSuccess" id="tackQuoteSuccess" style="display:none;"></div>
             <button type="button" class="tackQuoteSubmit" id="tackQuoteSubmit">Send request</button>

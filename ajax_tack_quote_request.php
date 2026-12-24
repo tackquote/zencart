@@ -79,6 +79,7 @@ if (!$apiUrl || !$apiKey) {
 }
 
 require_once(DIR_WS_CLASSES . 'tack_api_client.php');
+require_once(DIR_WS_CLASSES . 'tack_registration_form.php');
 
 $client = new TackApiClient($apiUrl, $apiKey);
 
@@ -112,13 +113,39 @@ if (preg_match('/^[A-Z]{3}$/', $currency)) {
     $payload['currency'] = $currency;
 }
 
+// Lane n10 G3: the seller's own questions (this form makes individual requests only).
+// TackRegistrationForm::collect() reads only the keys the policy names.
+if (function_exists('tack_quote_registration_policy')) {
+    $tackAnswers = TackRegistrationForm::collect(
+        tack_quote_registration_policy(),
+        array(),
+        isset($_POST['tq_custom']) ? $_POST['tq_custom'] : array(),
+        false
+    );
+    if (isset($tackAnswers['customFields'])) {
+        $payload['customFields'] = $tackAnswers['customFields'];
+    }
+}
+
 $result = $client->createQuoteRequest($payload);
 
 if (is_string($result)) {
-    // Surface the real error to the shopper rather than pretending it worked —
-    // this is a 502 today unless a companion API deployment with the
-    // /integrations/zencart routes is reachable at TACK_API_URL.
-    tack_json_error($result, 502);
+    // Lane n10 G4: TackQuote's own message only for 400/422, where it names the field to
+    // fix; every other failure (no answer, 401, 403, 404, 5xx) is one fixed line, so a key
+    // or plan message never reaches a shopper. G5: a revoked key hides the button until a
+    // successful Test connection.
+    if (TackRegistrationForm::isKeyRevoked($client->lastFailure) && function_exists('tack_quote_mark_key_revoked')) {
+        tack_quote_mark_key_revoked($apiKey);
+    }
+    $tackStatus = is_array($client->lastFailure) ? (int) $client->lastFailure['status'] : 0;
+    tack_json_error(
+        TackRegistrationForm::shopperError(
+            $client->lastFailure,
+            $result,
+            defined('TACK_QUOTE_TEXT_UNAVAILABLE') ? TACK_QUOTE_TEXT_UNAVAILABLE : 'We could not send your quote request right now. Please try again later.'
+        ),
+        ($tackStatus === 400 || $tackStatus === 422) ? 422 : 502
+    );
 }
 
 tack_json_success(array(

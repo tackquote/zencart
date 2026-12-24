@@ -39,6 +39,7 @@ jobs:
           php tests/AdminPageTest.php
           php tests/SqlPatchPrefixTest.php
           php tests/GeneralFormsTest.php
+          php tests/RegistrationFormTest.php
 
       - name: Build release artifact(s)
         run: bash scripts/package.sh dist

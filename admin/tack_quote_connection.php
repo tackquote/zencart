@@ -44,6 +44,15 @@ if ($tackQuoteAction === 'test' && isset($_SERVER['REQUEST_METHOD']) && $_SERVER
             $tackQuoteVerdict = $tackQuoteMessage === true
                 ? array('ok' => true, 'text' => TACK_QUOTE_TEXT_CONNECTED)
                 : array('ok' => false, 'text' => TACK_QUOTE_TEXT_NOT_CONNECTED . ' ' . (string) $tackQuoteMessage);
+            if ($tackQuoteMessage === true) {
+                // Lane n10 G5: TackQuote accepts the key again, so the storefront button a
+                // revoked key hid comes back.
+                $tackQuoteRegFile = DIR_FS_CATALOG . 'includes/functions/extra_functions/tack_quote_registration.php';
+                if (is_file($tackQuoteRegFile)) {
+                    require_once $tackQuoteRegFile;
+                    tack_quote_clear_key_revoked();
+                }
+            }
         }
     }
 }
@@ -160,6 +169,15 @@ if (in_array($tackQuoteAction, array('connect', 'connect_callback', 'disconnect'
             } elseif ($tackQuoteApiKey === '') {
                 $tackQuoteVerdict = array('ok' => false, 'text' => TACK_QUOTE_TEXT_DISCONNECT_NOTHING);
             } else {
+                // Lane n10 G2: Zen Cart runs zc_install/uninstall.sql with no PHP hook, so
+                // Disconnect is where TackQuote hears that this store stops using it (3 s,
+                // capability-gated, never blocks). README: Disconnect before uninstalling.
+                try {
+                    $tackQuoteLifecycle = new TackApiClient($tackQuoteApiUrl, $tackQuoteApiKey);
+                    $tackQuoteLifecycle->notifyLifecycle('deactivated', $tackQuoteLifecycle->capabilities());
+                } catch (\Exception $e) {
+                    // Best effort.
+                }
                 $tackQuoteOutcome = $tackQuoteFlow->revokeIfConnected($tackQuoteApiKey);
                 tack_quote_save_api_key('');
                 $_SESSION['tack_quote_connect_notice'] = array(

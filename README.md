@@ -427,6 +427,23 @@ using `$db->bindVars()` for every non-integer value and `(int)` casts elsewhere.
   row is written. TackQuote is the system of record for tax on a quote.
   Recorded, not guessed.
 
+## Registration policy, errors and removal (unreleased)
+
+- **Registration policy.** The quote form shows the seller's own questions for an
+  individual request, from TackQuote's `GET /integrations/zencart/registration-config`,
+  kept for five minutes in hidden configuration rows (`TACK_REGISTRATION_POLICY`,
+  `TACK_REGISTRATION_UNTIL`). This form has no company input, so company-only details are
+  not asked. An older TackQuote answers 404 and the form stays as it was.
+- **Shopper errors.** A failed request shows one fixed line (`TACK_QUOTE_TEXT_UNAVAILABLE`).
+  TackQuote's own message is shown only for 400 and 422, where it names the field to fix.
+- **Revoked key.** A `401` with `code: api_key_invalid` stores a hash of the key in
+  `TACK_KEY_REVOKED` and hides the button. A successful Test connection under
+  Tools > TackQuote clears it; a newly saved key starts clean.
+- **Removing the module: press Disconnect first.** `zc_install/uninstall.sql` is plain SQL
+  and cannot call TackQuote. Disconnect tells TackQuote the store stopped using it
+  (`deactivated`, 3 s, only when its ping lists `lifecycle`) and revokes a key that Connect
+  with TackQuote issued.
+
 ## Known gaps / what is not automatic
 
 - **No module-zip install.** Zen Cart has no equivalent of PrestaShop's Module

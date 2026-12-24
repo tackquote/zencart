@@ -44,6 +44,16 @@
         body.set('note', note);
         body.set('quantity', quantity);
         body.set('products_id', productId);
+        // Lane n10 G3: the seller's own questions, if the form shows any. The server reads
+        // only the keys the seller's policy names.
+        var regFields = document.querySelectorAll('#tackQuoteRegistration input, #tackQuoteRegistration select, #tackQuoteRegistration textarea');
+        for (var i = 0; i < regFields.length; i++) {
+          var field = regFields[i];
+          if (!field.name) {
+            continue;
+          }
+          body.set(field.name, field.type === 'checkbox' ? (field.checked ? '1' : '') : field.value.trim());
+        }
 
         fetch(ajaxUrl, {
           method: 'POST',
