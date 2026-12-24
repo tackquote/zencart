@@ -216,18 +216,6 @@ class TackRegistrationForm
             && (self::v($failure, 'code', '')) === 'api_key_invalid';
     }
 
-    /** The cache key of the revoked flag for this API key (the key itself never appears). */
-    public static function revokedCacheKey($apiKey)
-    {
-        return 'tackquotes_revoked_' . substr(hash('sha256', $apiKey), 0, 16);
-    }
-
-    /** The cache key of the fetched policy for this API URL and key. */
-    public static function policyCacheKey($apiUrl, $apiKey)
-    {
-        return 'tackquotes_regcfg_' . substr(hash('sha256', $apiUrl . '|' . $apiKey), 0, 16);
-    }
-
     /**
      * The value stored for a revoked key: a hash, so the key itself is never written
      * twice, and a newly saved key starts clean (its hash differs).
