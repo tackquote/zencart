@@ -33,6 +33,18 @@ built by `bash scripts/package.sh` (writes `dist/tack-zencart.zip`).
 This repository is build/source only. No Zen Cart plugin-directory listing
 is claimed.
 
+> **New in 1.5.0 (2026-12-24).** The quote form now asks the questions you set up in
+> TackQuote's buyer settings, so a request that needs them is no longer refused. If a request
+> still fails, the shopper sees one plain line instead of a technical message; only a message
+> that names a field to fix is shown as TackQuote wrote it. If TackQuote stops accepting this
+> store's API key, the quote button hides until Test connection succeeds again. Before you
+> remove the module, press **Disconnect** under Tools ▸ TackQuote: it tells TackQuote the store
+> stopped using it and revokes a key that Connect with TackQuote created. An older TackQuote
+> simply keeps the form as it was. Copy the new files
+> `includes/classes/tack_registration_form.php` and
+> `includes/functions/extra_functions/tack_quote_registration.php` with the others; no SQL
+> patch is needed. Details: [Registration policy, errors and removal](#registration-policy-errors-and-removal-150).
+>
 > **New in 1.4.0 — your TackQuote forms on your pages.** A General form is a form you
 > build in TackQuote under Forms, for any purpose. The store now shows one by framing its
 > hosted page from the TackQuote website, which runs the form, its spam check and its
@@ -427,7 +439,7 @@ using `$db->bindVars()` for every non-integer value and `(int)` casts elsewhere.
   row is written. TackQuote is the system of record for tax on a quote.
   Recorded, not guessed.
 
-## Registration policy, errors and removal (unreleased)
+## Registration policy, errors and removal (1.5.0)
 
 - **Registration policy.** The quote form shows the seller's own questions for an
   individual request, from TackQuote's `GET /integrations/zencart/registration-config`,
