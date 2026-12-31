@@ -33,7 +33,7 @@ built by `bash scripts/package.sh` (writes `dist/tack-zencart.zip`).
 This repository is build/source only. No Zen Cart plugin-directory listing
 is claimed.
 
-> **Next release.** A size and color grid, off by default (see *Size and color grid*). The quote
+> **New in 1.6.0 (2027-01-01).** A size and color grid, off by default (see *Size and color grid*). The quote
 > button now loads its styles and scripts from the theme you copied it to; before, on any theme
 > other than `template_default` it had neither, so pressing it did nothing. The button and the
 > form are easier to read and press on a phone, and Installation step 4 says where to put the
