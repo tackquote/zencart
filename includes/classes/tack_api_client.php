@@ -476,6 +476,25 @@ class TackApiClient
     }
 
     /**
+     * The size and color grid: `POST /storefront-pricing/option-grid`, a key with
+     * `storefront:read`. No buyer is named, so no price comes back.
+     *
+     * @param array $body
+     * @param int   $seconds
+     *
+     * @return array|string TackQuote's answer, or an error message
+     */
+    public function optionGrid($body, $seconds)
+    {
+        if ($this->apiKey === '') {
+            return 'No TackQuote API key configured.';
+        }
+        $result = $this->withTimeoutCall($seconds, 'POST', '/storefront-pricing/option-grid', $body);
+
+        return $result['error'] !== null ? $result['error'] : $result['data'];
+    }
+
+    /**
      * One exchange with another timeout, restoring the usual one afterwards.
      *
      * @return array{status: int, data: array, error: string|null}

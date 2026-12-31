@@ -169,8 +169,10 @@ tack-zencart/
 │   │                                    stores that ran install.sql before 1.1.0
 │   ├── upgrade_admin_page.sql           Adds ONLY the admin menu entries, for
 │   │                                    stores that ran install.sql before 1.1.1
-│   └── upgrade_general_forms.sql        Adds ONLY the sidebox form setting, for
-│                                        stores that ran install.sql before 1.4.0
+│   ├── upgrade_general_forms.sql        Adds ONLY the sidebox form setting, for
+│   │                                    stores that ran install.sql before 1.4.0
+│   └── upgrade_option_grid.sql          Adds ONLY the two size and color grid settings,
+│                                        for stores that ran an earlier install.sql
 └── store-root/                          ← copy the CONTENTS of this folder into
     │                                      your Zen Cart docroot (not the folder itself)
     ├── admin/                           Rename to YOUR admin folder's name (see step 1)
@@ -181,12 +183,15 @@ tack-zencart/
     │       ├── auto_loaders/config.tack_quote.php              Runs the English fallback
     │       └── init_includes/init_tack_quote_language.php      English text for non-English admins
     ├── ajax_tack_quote_request.php                             Storefront AJAX endpoint
+    ├── ajax_tack_quote_grid.php                                Size and color grid requests
     ├── tack-connector/index.php          Inbound catalog/order connector
     ├── tack-connector/.htaccess          Sub-path rewrite + Authorization passthrough
     └── includes/
         ├── classes/tack_api_client.php                         API client (cURL)
         ├── classes/tack_connect.php                            Connect with TackQuote (1.3.0)
         ├── classes/tack_general_forms.php                      1.4.0: General form link rules + frame
+        ├── classes/tack_option_grid.php                        Size and color grid
+        ├── functions/extra_functions/tack_quote_option_grid.php  Size and color grid: is it on?
         ├── functions/extra_functions/tack_quote_general_forms.php  1.4.0: tack_quote_general_form()
         ├── modules/sideboxes/tack_quote_form.php               1.4.0: "TackQuote form" sidebox
         ├── languages/english/extra_definitions/tack_quote_form.php  1.4.0: sidebox heading
@@ -194,6 +199,8 @@ tack-zencart/
             ├── templates/tpl_tack_quote_button.php  Button + modal template partial
             ├── sideboxes/tpl_tack_quote_form.php   1.4.0: sidebox template
             ├── css/tack_quote_button.css
+            ├── jscript/tack_option_grid.js            Size and color grid on the product page
+            ├── jscript/shared/tack_option_grid.js     The grid itself, shared by TackQuote's stores
             └── jscript/tack_quote_button.js
 ```
 
@@ -275,6 +282,8 @@ In this repository the same files sit flat at the repository root
      It shows *Connected* only when TackQuote accepted the key; otherwise it says
      why (a rejected key, a wrong API URL, or TackQuote's own message).
    - **Show "Request a Quote" button** — `true`/`false`.
+   - **Show the size and color grid** and **Show grid prices to visitors**: see
+     [Size and color grid](#size-and-color-grid).
    - **Button label** — e.g. "Request a Quote" or "Get a B2B quote".
    - **TackQuote connector token** — *optional; only needed for catalog/order
      sync.* Generate a long random URL-safe string (`openssl rand -hex 32`),
@@ -455,6 +464,60 @@ using `$db->bindVars()` for every non-integer value and `(int)` casts elsewhere.
   and cannot call TackQuote. Disconnect tells TackQuote the store stopped using it
   (`deactivated`, 3 s, only when its ping lists `lifecycle`) and revokes a key that Connect
   with TackQuote issued.
+
+## Size and color grid
+
+A product with dropdown or radio options can show a grid: sizes across, colors down, and a
+quantity box for each combination. The shopper fills in several boxes and adds them all to the
+cart, or to one quote request, at once. It is off until you turn it on.
+
+**To use it**
+
+1. Copy `ajax_tack_quote_grid.php`, `includes/classes/tack_option_grid.php`,
+   `includes/functions/extra_functions/tack_quote_option_grid.php`,
+   `jscript/tack_option_grid.js` and the folder `jscript/shared/` with the other files, and
+   copy the changed ones again: `ajax_tack_quote_request.php`,
+   `includes/classes/tack_api_client.php`, `tpl_tack_quote_button.php`,
+   `tack_quote_button.css` and `tack_quote_button.js`.
+2. On a store that already ran `install.sql`, run `zc_install/upgrade_option_grid.sql` once
+   under Tools > Install SQL Patches. It can be run again without harm.
+3. Give the API key the `storefront:read` scope as well as `quotes:write`. A key made by
+   Connect with TackQuote carries `quotes:write` only, so with it the grid stays hidden: create
+   a key with both scopes in TackQuote under Settings > Developer > API Keys and paste it.
+4. Set **Show the size and color grid** to `true` under Configuration > TackQuote.
+
+It appears where the quote button is, so no other template edit is needed. If your template has
+its own copy of `tpl_tack_quote_button.php`, copy the new one there too, and change the paths to
+the scripts inside it if you moved them.
+
+**Prices and rules**
+
+- The prices are your store's own, worked out by your store's own cart: specials, sales, option
+  prices, tax and currency included. The cart charges the same prices as before.
+- Quantity discounts count all options together, or each option alone, as the product's
+  **Discount Qty Applies to Mixed Attributes** setting says.
+- The product's minimum, maximum and units count all options together, or each alone, as its
+  **Product Qty Min/Unit Mix** setting says. Quantity rules set in TackQuote apply as well.
+- **Show grid prices to visitors**: set it to `false` to show the grid without prices to
+  shoppers who are not signed in. Where your store hides its prices, the grid hides them too.
+- Zen Cart keeps no SKU for an option, so a quote line carries the product's model and its name
+  with the chosen options.
+
+**When the normal product page stays as it is**
+
+- The product has a text, file, checkbox or read-only option, or an option with a one-time charge.
+- It is sold in parts of a unit, has fewer than 2 or more than 500 combinations, or has two
+  options that read the same.
+- TackQuote does not have the grid yet, does not accept the key, or cannot be reached.
+
+**Another language.** The words are in `TackOptionGrid::words()`. To translate one, define `TACK_`
+and its name in capitals in your language's `extra_definitions` folder, for example
+`define('TACK_GRID_ADD_ALL', 'Tout ajouter au panier');`. Keep the words in {braces}.
+
+**To remove it**, run `uninstall.sql` with the rest of the module and delete
+`cache/tack_grid_*.json`.
+
+Tests: `php tests/OptionGridTest.php` and `node tests/option-grid-browser.test.js`.
 
 ## Known gaps / what is not automatic
 

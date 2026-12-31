@@ -1,0 +1,135 @@
+/**
+ * The grid's browser side: jscript/tack_option_grid.js (cart answers, colors, text) and the
+ * quote form's list in jscript/tack_quote_button.js, with a few stand-ins for the page.
+ *
+ * Mutations, each turns a check here red:
+ *   J1 cartOf().add(): treat "no answer" as refused (the shopper would add twice).
+ *   J2 tack_quote_button.js: send the grid's lines for the product's own button too.
+ *   J3 tack_quote_button.js: keep the lines after they were sent.
+ *
+ * Run: node tests/option-grid-browser.test.js   (exit 0 = all passed)
+ */
+'use strict';
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const test = require('node:test');
+
+class El {
+  constructor() {
+    this.style = {};
+    this.attrs = {};
+    this.children = [];
+    this.on = {};
+    this.value = '';
+    this.disabled = false;
+    this.parentElement = null;
+  }
+  set textContent(text) {
+    this.text = text;
+    this.children = [];
+  }
+  get textContent() {
+    return this.text;
+  }
+  setAttribute(name, value) {
+    this.attrs[name] = value;
+  }
+  getAttribute(name) {
+    return this.attrs[name] || null;
+  }
+  appendChild(child) {
+    this.children.push(child);
+  }
+  addEventListener(name, fn) {
+    this.on[name] = fn;
+  }
+}
+
+const js = (file) => path.join(__dirname, '../includes/templates/template_default/jscript', file);
+global.window = {};
+global.document = { addEventListener() {}, readyState: 'loading' };
+const grid = require(js('tack_option_grid.js'));
+
+test('the cart says what went in, what did not, and when it cannot tell', async () => {
+  const cart = (answer) => grid.cartOf('/cart', () => answer);
+  const lines = [{ id: '11', quantity: 2 }];
+
+  const added = await cart(Promise.resolve({ added: ['11'], refused: [], reasons: {} })).add(lines);
+  assert.deepEqual([added.added, added.unsure], [['11'], false]);
+
+  const refused = await cart(Promise.reject({ code: 'token' })).add(lines);
+  assert.deepEqual([refused.refused, refused.unsure], [['11'], false]);
+
+  const lost = await cart(Promise.reject(null)).add(lines);
+  assert.deepEqual([lost.refused, lost.unsure], [[], true]);
+
+  assert.equal(await cart(Promise.reject(null)).read(), null);
+});
+
+test('a page that is not the store\'s answer is no answer', async () => {
+  global.fetch = () => Promise.resolve({ json: () => Promise.reject(new Error('<html>')) });
+  await assert.rejects(grid.post('/x', {}), (error) => error === null);
+  global.fetch = () => Promise.resolve({ json: () => Promise.resolve({ success: false, code: 'token' }) });
+  await assert.rejects(grid.post('/x', {}), (error) => error.code === 'token');
+});
+
+test('text and colors', () => {
+  const t = grid.translator({ a: 'Use {count} of {other}' });
+  assert.equal(t('a', { count: 0 }), 'Use 0 of {other}');
+  assert.equal(t('missing'), '');
+  const dark = grid.palette({ page: [10, 10, 10, 1], text: [12, 12, 12, 1], fill: null, words: null });
+  assert.deepEqual([dark.dark, dark.text, dark.accent], [true, [255, 255, 255, 1], [255, 255, 255, 1]]);
+});
+
+test('the quote form lists the grid\'s lines and sends them once', async () => {
+  const el = {};
+  for (const id of ['OpenBtn', 'Modal', 'Close', 'Submit', 'Error', 'Success', 'Email', 'Quantity', 'Note', 'Lines'])
+    el[`tackQuote${id}`] = new El();
+  const field = new El();
+  el.tackQuoteQuantity.parentElement = field;
+  el.tackQuoteQuantity.value = '1';
+  el.tackQuoteOpenBtn.attrs = { 'data-product-id': '7', 'data-ajax-url': '/quote', 'data-msg-success': 'Sent' };
+  let ready;
+  global.document = {
+    addEventListener: (_, fn) => { ready = fn; },
+    getElementById: (id) => el[id] || null,
+    createElement: () => new El(),
+    querySelectorAll: () => [],
+  };
+  const sent = [];
+  global.fetch = (_, options) => {
+    sent.push(new URLSearchParams(options.body));
+    return Promise.resolve({ ok: true, json: () => Promise.resolve({ success: true }) });
+  };
+  require(js('tack_quote_button.js'));
+  ready();
+  const form = window.TackQuoteForm;
+  const submit = el.tackQuoteSubmit;
+  const press = async () => {
+    submit.on.click();
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+
+  form.add([{ id: '11', name: 'S / Navy', quantity: 2 }], 'Remove');
+  form.add([{ id: '11', name: 'S / Navy', quantity: 1 }, { id: '12', name: 'M / Navy', quantity: 4 }], 'Remove');
+  form.open();
+  const rows = el.tackQuoteLines.children;
+  assert.deepEqual(rows.map((row) => row.children[0].text), ['3 \u00d7 S / Navy', '4 \u00d7 M / Navy']);
+  assert.equal(field.style.display, 'none');
+
+  // The product's own button is still about one product.
+  el.tackQuoteOpenBtn.on.click();
+  assert.equal(field.style.display, '');
+  await press();
+  assert.equal(sent[0].get('lines'), null);
+  assert.equal(submit.disabled, false);
+
+  form.open();
+  await press();
+  assert.deepEqual(JSON.parse(sent[1].get('lines')), [{ id: '11', quantity: 3 }, { id: '12', quantity: 4 }]);
+  assert.equal(submit.disabled, true);
+
+  form.open();
+  await press();
+  assert.equal(sent[2].get('lines'), null);
+});

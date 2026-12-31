@@ -74,3 +74,35 @@
   font-size: 13px;
   margin-bottom: 10px;
 }
+
+.tackQuoteLines {
+  max-height: 40vh;
+  margin: 0 0 12px;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.tackQuoteLines li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0;
+}
+
+.tackQuoteLines button {
+  flex: none;
+  min-height: 24px;
+  padding: 2px 6px;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.tackQuoteGrid {
+  clear: both;
+  margin: 24px 0;
+}

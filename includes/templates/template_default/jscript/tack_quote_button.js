@@ -17,8 +17,69 @@
       return;
     }
 
-    openBtn.addEventListener('click', function () {
+    // What the form is about: this product and its quantity box, or the combinations the
+    // size and color grid (tack_option_grid.js) added.
+    var gridLines = [];
+    var removeLabel = '';
+    var aboutGrid = false;
+    var linesEl = document.getElementById('tackQuoteLines');
+    var quantityEl = document.getElementById('tackQuoteQuantity');
+
+    function showForm(withGrid) {
+      aboutGrid = withGrid && gridLines.length > 0;
+      if (quantityEl && quantityEl.parentElement) {
+        quantityEl.parentElement.style.display = aboutGrid ? 'none' : '';
+      }
+      if (linesEl) {
+        linesEl.style.display = aboutGrid ? '' : 'none';
+        linesEl.textContent = '';
+        gridLines.forEach(function (line) {
+          var item = document.createElement('li');
+          var name = document.createElement('span');
+          name.textContent = line.quantity + ' \u00d7 ' + line.name;
+          var remove = document.createElement('button');
+          remove.type = 'button';
+          remove.textContent = removeLabel;
+          remove.setAttribute('aria-label', removeLabel + ' ' + line.name);
+          remove.addEventListener('click', function () {
+            gridLines.splice(gridLines.indexOf(line), 1);
+            if (gridLines.length) showForm(true);
+            else modal.style.display = 'none';
+          });
+          item.appendChild(name);
+          item.appendChild(remove);
+          linesEl.appendChild(item);
+        });
+      }
+      if (submitBtn) submitBtn.disabled = false;
+      if (errorEl) errorEl.style.display = 'none';
+      if (successEl) successEl.style.display = 'none';
       modal.style.display = 'flex';
+    }
+
+    // Without the list in the template the shopper could not see what is asked, so a
+    // template that holds an older copy of tpl_tack_quote_button.php gets no grid.
+    if (linesEl) {
+      window.TackQuoteForm = {
+        /** Lines `{id, name, quantity}`; the same combination again adds up. */
+        add: function (lines, remove) {
+          removeLabel = remove;
+          lines.forEach(function (line) {
+            var same = gridLines.filter(function (kept) {
+              return kept.id === line.id;
+            })[0];
+            if (same) same.quantity += line.quantity;
+            else gridLines.push({ id: line.id, name: line.name, quantity: line.quantity });
+          });
+        },
+        open: function () {
+          showForm(true);
+        },
+      };
+    }
+
+    openBtn.addEventListener('click', function () {
+      showForm(false);
     });
 
     if (closeBtn) {
@@ -44,6 +105,17 @@
         body.set('note', note);
         body.set('quantity', quantity);
         body.set('products_id', productId);
+        var sentLines = aboutGrid;
+        if (sentLines) {
+          body.set(
+            'lines',
+            JSON.stringify(
+              gridLines.map(function (line) {
+                return { id: line.id, quantity: line.quantity };
+              })
+            )
+          );
+        }
         // Lane n10 G3: the seller's own questions, if the form shows any. The server reads
         // only the keys the seller's policy names.
         var regFields = document.querySelectorAll('#tackQuoteRegistration input, #tackQuoteRegistration select, #tackQuoteRegistration textarea');
@@ -73,6 +145,11 @@
                 'Could not create the quote. Please try again.';
               errorEl.style.display = 'block';
               return;
+            }
+            if (sentLines) {
+              // Sent once: another press must not ask for the same lines again.
+              gridLines = [];
+              submitBtn.disabled = true;
             }
             successEl.textContent = 'Quote request sent. Check your email for a link to the quote.';
             successEl.style.display = 'block';
