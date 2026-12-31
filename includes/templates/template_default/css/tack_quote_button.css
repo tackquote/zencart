@@ -4,8 +4,31 @@
   margin: 10px 0;
 }
 
-.tackQuoteOpenBtn {
+/* Zen Cart themes share no button class, so these two carry their own look. */
+.tackQuoteWidget .tackQuoteOpenBtn,
+.tackQuoteWidget .tackQuoteSubmit {
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 10px 20px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
   cursor: pointer;
+}
+
+.tackQuoteWidget .tackQuoteSubmit {
+  width: 100%;
+  border-color: #222;
+  background: #222;
+  color: #fff;
+}
+
+.tackQuoteWidget .tackQuoteSubmit:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 
 .tackQuoteModal {
@@ -28,6 +51,10 @@
   padding: 24px;
   width: 90%;
   max-width: 420px;
+  max-height: 90vh;
+  overflow-y: auto;
+  box-sizing: border-box;
+  color: #222;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
 }
 
@@ -40,7 +67,7 @@
   font-size: 22px;
   line-height: 1;
   cursor: pointer;
-  color: #999;
+  color: #666;
 }
 
 .tackQuoteField {
@@ -57,6 +84,7 @@
 .tackQuoteField input,
 .tackQuoteField textarea {
   width: 100%;
+  font-size: 16px;
   padding: 8px 10px;
   border: 1px solid #ccc;
   border-radius: 4px;
@@ -70,7 +98,7 @@
 }
 
 .tackQuoteSuccess {
-  color: #27ae60;
+  color: #1b6e3c;
   font-size: 13px;
   margin-bottom: 10px;
 }

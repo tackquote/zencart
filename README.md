@@ -33,6 +33,12 @@ built by `bash scripts/package.sh` (writes `dist/tack-zencart.zip`).
 This repository is build/source only. No Zen Cart plugin-directory listing
 is claimed.
 
+> **Next release.** A size and color grid, off by default (see *Size and color grid*). The quote
+> button now loads its styles and scripts from the theme you copied it to; before, on any theme
+> other than `template_default` it had neither, so pressing it did nothing. The button and the
+> form are easier to read and press on a phone, and Installation step 4 says where to put the
+> line in each standard theme.
+>
 > **New in 1.5.0 (2026-12-24).** The quote form now asks the questions you set up in
 > TackQuote's buyer settings, so a request that needs them is no longer refused. If a request
 > still fails, the shopper sees one plain line instead of a technical message; only a message
@@ -294,15 +300,16 @@ In this repository the same files sit flat at the repository root
 4. **Add one line to your product template.** Zen Cart's default product
    info template has no hook point at the "Add to Cart" button the way
    PrestaShop's module system does, so wiring in the button requires a
-   one-line manual edit. In your active template's
-   `tpl_product_info_display.php` (commonly
-   `includes/templates/template_default/templates/tpl_product_info_display.php`),
-   add, near the add-to-cart button markup:
+   one-line manual edit. In your active template's `tpl_product_info_display.php`, add:
    ```php
    <?php require(DIR_WS_TEMPLATE . 'templates/tpl_tack_quote_button.php'); ?>
    ```
-   (Adjust the path if you copied the partial into a custom template
-   directory rather than `template_default`.)
+   - **`responsive_classic`** (Zen Cart's standard theme): directly above
+     `<!--bof Product description -->`. The size and color grid then has the full width of
+     the page. Inside the cart box it would get half a phone screen.
+   - **`template_default`**: directly below `<!--eof Add to Cart Box-->`.
+   - **Another theme**: below its add-to-cart button, where the page is at full width.
+   The button loads its `css/` and `jscript/` files from the theme it was copied to.
 5. Visit a product page — you should see the button. Submitting it does not
    touch the cart or checkout; it only posts a quote request to TackQuote.
 
@@ -492,8 +499,7 @@ cart, or to one quote request, at once. It is off until you turn it on.
    it. Until then everything else keeps working with the old key.
 
 It appears where the quote button is, so no other template edit is needed. If your template has
-its own copy of `tpl_tack_quote_button.php`, copy the new one there too, and change the paths to
-the scripts inside it if you moved them.
+its own copy of `tpl_tack_quote_button.php`, copy the new one there too.
 
 **Prices and rules**
 

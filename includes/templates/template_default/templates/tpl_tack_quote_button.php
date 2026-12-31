@@ -10,10 +10,7 @@
  * (`tpl_product_info_display.php`) to edit. Once required, it renders on the
  * product info page for the product identified by `$_GET['products_id']`.
  *
- * Uses Zen Cart's own $current_page_base template lookup helper
- * ($template->get_template_dir) is not required here since assets are
- * referenced with plain relative paths under this template's own
- * css/ and jscript/ directories, copied alongside this file.
+ * Its css/ and jscript/ files are loaded from the theme this file was copied to.
  */
 
 if (!defined('TACK_ENABLE_WIDGET') || TACK_ENABLE_WIDGET !== 'true') {
@@ -58,18 +55,32 @@ $tackGrid = function_exists('tack_quote_option_grid') ? tack_quote_option_grid()
 $tackGridProduct = $tackGrid !== null ? $tackGrid->product($tackProductId) : null;
 $tackHasGrid = $tackGridProduct !== null && $tackGrid->fits($tackGridProduct);
 
+// The styles and scripts sit beside this file in whichever theme it was copied to. A theme that
+// has only this file uses the ones in template_default. The version makes browsers fetch a new
+// file after an update.
+$tackAsset = function ($file) {
+    $here = dirname(__DIR__);
+    $theme = is_file($here . '/' . $file) ? basename($here) : 'template_default';
+    $path = dirname($here) . '/' . $theme . '/' . $file;
+    return htmlspecialchars(
+        'includes/templates/' . rawurlencode($theme) . '/' . $file . (is_file($path) ? '?v=' . filemtime($path) : ''),
+        ENT_QUOTES,
+        'UTF-8'
+    );
+};
+
 $tackButtonLabel = defined('TACK_BUTTON_LABEL') && TACK_BUTTON_LABEL !== ''
     ? TACK_BUTTON_LABEL
     : 'Request a Quote';
 ?>
-<link rel="stylesheet" type="text/css" href="includes/templates/template_default/css/tack_quote_button.css">
-<script type="text/javascript" src="includes/templates/template_default/jscript/tack_quote_button.js" defer></script>
+<link rel="stylesheet" type="text/css" href="<?php echo $tackAsset('css/tack_quote_button.css'); ?>">
+<script type="text/javascript" src="<?php echo $tackAsset('jscript/tack_quote_button.js'); ?>" defer></script>
 <?php if ($tackHasGrid) { ?>
-<script type="text/javascript" src="includes/templates/template_default/jscript/tack_option_grid.js" defer></script>
+<script type="text/javascript" src="<?php echo $tackAsset('jscript/tack_option_grid.js'); ?>" defer></script>
 <div class="tackQuoteGrid"
      data-tack-quote-grid="<?php echo (int) $tackProductId; ?>"
      data-url="ajax_tack_quote_grid.php"
-     data-script="includes/templates/template_default/jscript/shared/tack_option_grid.js"
+     data-script="<?php echo $tackAsset('jscript/shared/tack_option_grid.js'); ?>"
      data-cart-url="<?php echo htmlspecialchars(str_replace('&amp;', '&', zen_href_link(FILENAME_SHOPPING_CART, '', 'SSL')), ENT_QUOTES, 'UTF-8'); ?>"></div>
 <?php } ?>
 

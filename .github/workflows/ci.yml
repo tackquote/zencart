@@ -39,6 +39,7 @@ jobs:
           php tests/AdminPageTest.php
           php tests/SqlPatchPrefixTest.php
           php tests/GeneralFormsTest.php
+          php tests/ButtonAssetsTest.php
           php tests/RegistrationFormTest.php
           php tests/OptionGridTest.php
           node tests/option-grid-browser.test.js

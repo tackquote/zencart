@@ -6,13 +6,16 @@
  *   J1 cartOf().add(): treat "no answer" as refused (the shopper would add twice).
  *   J2 tack_quote_button.js: send the grid's lines for the product's own button too.
  *   J3 tack_quote_button.js: keep the lines after they were sent.
+ *   J4 tack_option_grid.js: leave out `themeButton` (the shared grid stops, no grid at all).
  *
  * Run: node tests/option-grid-browser.test.js   (exit 0 = all passed)
  */
 'use strict';
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
+const vm = require('node:vm');
 
 class El {
   constructor() {
@@ -132,4 +135,46 @@ test('the quote form lists the grid\'s lines and sends them once', async () => {
   form.open();
   await press();
   assert.equal(sent[2].get('lines'), null);
+});
+
+test('the page gives the shared grid everything it calls', async () => {
+  const shared = fs.readFileSync(js('shared/tack_option_grid.js'), 'utf8');
+  const called = [...new Set([...shared.matchAll(/\bctx\.(\w+)\(/g)].map((m) => m[1]))];
+  assert.ok(called.includes('canCart') && called.includes('quote'), 'the names were read');
+
+  let given = null;
+  const attributes = { 'data-tack-quote-grid': '7', 'data-url': 'x.php', 'data-script': 's.js' };
+  const host = {
+    getAttribute: (name) => attributes[name] || '',
+    style: { setProperty() {} },
+    parentElement: null,
+    remove() {
+      throw new Error('the grid was taken off the page');
+    },
+  };
+  const look = { backgroundColor: 'rgb(255, 255, 255)', color: 'rgb(0, 0, 0)' };
+  const window = {
+    TackQuoteForm: { add() {}, open() {} },
+    TackQuoteOptionGrid: { moneyLike: () => String, mount: (_, ctx) => (given = ctx) },
+    getComputedStyle: () => look,
+  };
+  const document = {
+    readyState: 'complete',
+    querySelectorAll: () => [host],
+    querySelector: () => null,
+    getElementById: () => null,
+  };
+  const data = { status: 'ok', token: 't', name: 'Tee', text: {}, money: '$1.00', cart: true };
+  const fetch = async () => ({ json: async () => ({ success: true, data }) });
+  vm.runInNewContext(fs.readFileSync(js('tack_option_grid.js'), 'utf8'), {
+    window,
+    document,
+    fetch,
+    URLSearchParams,
+    Intl,
+  });
+  for (let i = 0; i < 20 && !given; i++) await new Promise((done) => setTimeout(done, 5));
+  assert.ok(given, 'the grid was drawn');
+  const missing = called.filter((name) => typeof given[name] !== 'function');
+  assert.deepEqual(missing, []);
 });

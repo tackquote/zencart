@@ -233,6 +233,8 @@
             return answer.cart === true;
           },
           cart: cartOf(host.getAttribute('data-cart-url'), ask),
+          // Zen Cart themes share no button class; dress() has already given the colors.
+          themeButton: function () {},
           price: function (lines) {
             return ask('check', lines).catch(function () {
               return null;
