@@ -1,6 +1,7 @@
--- TackQuote for Zen Cart: upgrade patch for the size and color grid. Adds ONLY its two
--- settings to a store that ran an earlier install.sql. Safe to re-run: guarded by NOT EXISTS
--- on each key. Requires the "TackQuote" configuration group from install.sql.
+-- TackQuote for Zen Cart: upgrade patch for the size and color grid. Adds its two
+-- settings to a store that ran an earlier install.sql, and gives 'Show "Request a Quote"
+-- button' the true/false choices it should have had. The seller's own values stay. Safe to
+-- re-run: guarded by NOT EXISTS on each key. Requires the "TackQuote" configuration group from install.sql.
 -- Each SELECT sits on its own line ON PURPOSE (see install.sql: Tools > Install SQL
 -- Patches prefixes table names line by line).
 
@@ -29,3 +30,10 @@ WHERE cg.configuration_group_title = 'TackQuote'
   AND NOT EXISTS (
     SELECT 1 FROM configuration c WHERE c.configuration_key = 'TACK_GRID_VISITOR_PRICES'
   );
+
+-- Earlier install.sql files put the choices in use_function (how a value is shown) instead of
+-- set_function (how it is edited), so the setting was a plain text box.
+UPDATE configuration
+SET use_function = NULL, set_function = 'zen_cfg_select_option(array(''true'', ''false''), '
+WHERE configuration_key = 'TACK_ENABLE_WIDGET'
+  AND use_function LIKE 'zen_cfg_select_option%';

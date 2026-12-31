@@ -45,7 +45,7 @@ INSERT INTO configuration
 SELECT
   'Show "Request a Quote" button', 'TACK_ENABLE_WIDGET', 'true',
   'When true, product info pages show a "Request a Quote" button. It never adds to cart or affects checkout — it only posts a quote request to TackQuote.',
-  configuration_group_id, 3, now(), 'zen_cfg_select_option(array(''true'', ''false''), ', NULL
+  configuration_group_id, 3, now(), NULL, 'zen_cfg_select_option(array(''true'', ''false''), '
 FROM configuration_group WHERE configuration_group_title = 'TackQuote';
 
 INSERT INTO configuration

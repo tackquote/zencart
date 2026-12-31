@@ -52,13 +52,16 @@ function sqlPatchPrefix($sql, $prefix)
             continue;
         }
         $upper = strtoupper($line);
-        foreach (array('DROP ', 'CREATE ', 'ALTER TABLE ', 'RENAME TABLE ', 'TRUNCATE ', 'REPLACE INTO ', 'INSERT IGNORE INTO ', 'UPDATE ') as $unsupported) {
+        foreach (array('DROP ', 'CREATE ', 'ALTER TABLE ', 'RENAME TABLE ', 'TRUNCATE ', 'REPLACE INTO ', 'INSERT IGNORE INTO ', 'UPDATE IGNORE ') as $unsupported) {
             if (strpos($upper, $unsupported) === 0) {
                 throw new RuntimeException('sqlPatchPrefix() does not port this statement kind: ' . $line);
             }
         }
         if (substr($upper, 0, 12) === 'INSERT INTO ') {
             $line = 'INSERT INTO ' . $prefix . ltrim(substr($line, 12));
+        } elseif (substr($upper, 0, 7) === 'UPDATE ') {
+            // The tool first looks the table up; `configuration` always exists.
+            $line = 'UPDATE ' . $prefix . ltrim(substr($line, 7));
         } elseif (substr($upper, 0, 12) === 'DELETE FROM ') {
             $line = 'DELETE FROM ' . $prefix . ltrim(substr($line, 12));
         } elseif (substr($upper, 0, 7) === 'SELECT ' && substr_count($upper, 'FROM ') > 0) {
@@ -148,6 +151,46 @@ check('port: a lower-case "from" is not prefixed, as in v1.5.7 (str_replace)',
     in_array('g', tableReferences($lower[0]), true));
 check('port: string literals are not read as tables',
     tableReferences("INSERT INTO zen_x (a) VALUES ('copy FROM here INTO there');") === array('zen_x'));
+
+// The settings the seller switches show their choices (admin/configuration.php edits with
+// set_function), on a new store and, after the upgrade patch, on one from before it. Run for
+// real, on SQLite: now() is the only MySQL word in these statements.
+function settingsAfter($files, $before = array())
+{
+    $db = new PDO('sqlite::memory:', null, null, array(PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION));
+    $db->exec('CREATE TABLE zen_configuration_group (configuration_group_id INTEGER PRIMARY KEY, configuration_group_title, configuration_group_description, sort_order, visible)');
+    $db->exec('CREATE TABLE zen_configuration (configuration_title, configuration_key UNIQUE, configuration_value, configuration_description, configuration_group_id, sort_order, date_added, use_function, set_function)');
+    if ($before) {
+        $db->exec("INSERT INTO zen_configuration_group VALUES (31, 'TackQuote', '', 1, 1)");
+    }
+    foreach ($before as $key => $row) {
+        $db->prepare('INSERT INTO zen_configuration (configuration_key, configuration_value, use_function) VALUES (?, ?, ?)')->execute(array($key, $row[0], $row[1]));
+    }
+    foreach ($files as $file) {
+        foreach (sqlPatchPrefix(file_get_contents(__DIR__ . '/../zc_install/' . $file), 'zen_') as $statement) {
+            if (strpos($statement, 'zen_admin_pages') === false) {
+                $db->exec(str_replace('now()', "'now'", $statement));
+            }
+        }
+    }
+    $rows = array();
+    foreach ($db->query('SELECT configuration_key, configuration_value, use_function, set_function FROM zen_configuration') as $row) {
+        $rows[$row[0]] = array($row[1], $row[2], $row[3]);
+    }
+
+    return $rows;
+}
+
+$choices = "zen_cfg_select_option(array('true', 'false'), ";
+$new = settingsAfter(array('install.sql'));
+foreach (array('TACK_ENABLE_WIDGET' => 'true', 'TACK_OPTION_GRID' => 'false', 'TACK_GRID_VISITOR_PRICES' => 'true') as $key => $value) {
+    check("a new store: $key shows its choices", isset($new[$key]) && $new[$key] === array($value, null, $choices));
+}
+$old = array('TACK_ENABLE_WIDGET' => array('false', $choices), 'OTHER' => array('x', $choices));
+$patched = settingsAfter(array('upgrade_option_grid.sql', 'upgrade_option_grid.sql'), $old);
+check('an older store: the button setting shows its choices and keeps the saved value', $patched['TACK_ENABLE_WIDGET'] === array('false', null, $choices));
+check('an older store: nobody else\'s setting is touched', $patched['OTHER'] === array('x', $choices, null));
+check('an older store: the grid settings are added once', $patched['TACK_OPTION_GRID'] === array('false', null, $choices));
 
 echo 'passed: ' . $passed . ', failed: ' . count($failures) . PHP_EOL;
 exit(empty($failures) ? 0 : 1);

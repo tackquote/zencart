@@ -171,8 +171,9 @@ tack-zencart/
 │   │                                    stores that ran install.sql before 1.1.1
 │   ├── upgrade_general_forms.sql        Adds ONLY the sidebox form setting, for
 │   │                                    stores that ran install.sql before 1.4.0
-│   └── upgrade_option_grid.sql          Adds ONLY the two size and color grid settings,
-│                                        for stores that ran an earlier install.sql
+│   └── upgrade_option_grid.sql          Adds the two size and color grid settings and the
+│                                        true/false choices of the button setting, for
+│                                        stores that ran an earlier install.sql
 └── store-root/                          ← copy the CONTENTS of this folder into
     │                                      your Zen Cart docroot (not the folder itself)
     ├── admin/                           Rename to YOUR admin folder's name (see step 1)
