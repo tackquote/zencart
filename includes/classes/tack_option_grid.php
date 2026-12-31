@@ -32,6 +32,9 @@ class TackOptionGrid
 {
     const CAPABILITY = 'option_grid';
 
+    /** Listed instead of CAPABILITY when only the API key is in the way: it lacks `storefront:read`. */
+    const CAPABILITY_NEEDS_KEY = 'option_grid_needs_key';
+
     /** The route's own bounds. */
     const MIN_VARIANTS = 2;
     const MAX_VARIANTS = 500;
@@ -90,22 +93,55 @@ class TackOptionGrid
      */
     public function isSupported()
     {
+        $support = $this->support(false);
+
+        return $support['supported'];
+    }
+
+    /**
+     * Is the API key all that is missing? True only when TackQuote says so, never for no
+     * answer. For the admin page; the storefront shows no grid then.
+     *
+     * @param bool $again ask TackQuote now, whatever is kept
+     *
+     * @return bool
+     */
+    public function needsKey($again = false)
+    {
+        $support = $this->support($again);
+
+        return $support['needs_key'];
+    }
+
+    /**
+     * @param bool $again
+     *
+     * @return array supported, needs_key: both true or false
+     */
+    private function support($again)
+    {
         $kept = defined('TACK_GRID_SUPPORT') ? json_decode((string) TACK_GRID_SUPPORT, true) : null;
-        if (is_array($kept) && isset($kept['account'], $kept['until'], $kept['supported'])
+        if (!$again && is_array($kept) && isset($kept['account'], $kept['until'], $kept['supported'])
             && $kept['account'] === $this->account && (int) $kept['until'] > time()) {
-            return $kept['supported'] === true;
+            return array(
+                'supported' => $kept['supported'] === true,
+                'needs_key' => isset($kept['needs_key']) && $kept['needs_key'] === true,
+            );
         }
         $capabilities = $this->client->capabilities();
         $supported = is_array($capabilities)
             ? in_array(self::CAPABILITY, $capabilities, true)
             : isset($kept['account'], $kept['supported']) && $kept['account'] === $this->account && $kept['supported'] === true;
-        tack_quote_config_write('TACK_GRID_SUPPORT', (string) json_encode(array(
-            'account' => $this->account,
+        $support = array(
             'supported' => $supported,
+            'needs_key' => !$supported && is_array($capabilities) && in_array(self::CAPABILITY_NEEDS_KEY, $capabilities, true),
+        );
+        tack_quote_config_write('TACK_GRID_SUPPORT', (string) json_encode($support + array(
+            'account' => $this->account,
             'until' => time() + (is_array($capabilities) && $supported ? self::TTL_SUPPORTED : self::TTL_UNSUPPORTED),
         )));
 
-        return $supported;
+        return $support;
     }
 
     /**

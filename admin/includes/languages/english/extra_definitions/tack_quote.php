@@ -27,6 +27,7 @@ $tackQuoteAdminText = array(
     'TACK_QUOTE_TEXT_NOT_CONNECTED' => 'Not connected:',
     'TACK_QUOTE_TEXT_CLIENT_MISSING' => 'The TackQuote API client is missing: copy includes/classes/tack_api_client.php from the TackQuote release into your store.',
     'TACK_QUOTE_TEXT_TOKEN_INVALID' => 'Your admin session expired. Reload the page and test again.',
+    'TACK_QUOTE_TEXT_GRID_NEEDS_KEY' => 'The size and color grid is switched on, but shoppers do not see it because your API key does not have permission for it. Press "Connect with TackQuote" again to get a new key. If you pasted a key yourself, you can also create a new one in TackQuote under Settings > Developer > API Keys with the permissions "Quotes: Write" and "Storefront: Read" and paste it under Configuration > TackQuote. Everything else keeps working.',
     'TACK_QUOTE_FORMS_HEADING' => 'TackQuote forms on your pages',
     'TACK_QUOTE_FORMS_INTRO' => 'Show a form you built in TackQuote (Forms) on your store: paste its line into a define page (Tools > Define Pages Editor) or a template, or name it in Configuration > TackQuote for the "TackQuote form" sidebox. The form opens from TackQuote inside the page, and TackQuote checks and receives every submission. Load your forms again after you add one in TackQuote.',
     'TACK_QUOTE_FORMS_COL_NAME' => 'Form',

@@ -76,7 +76,8 @@ is claimed.
 > connection has a **Connect with TackQuote** button. It sends you to TackQuote to sign in (or
 > create a workspace, with no email-confirmation step), you approve, and you come back to the same
 > admin page with the plugin's API key saved in `TACK_API_KEY` (exactly where a pasted key goes)
-> and tested. The key carries `quotes:write` only, is named `Zen Cart plugin (Connect) - <store
+> and tested. The key carries `quotes:write`, and since the size and color grid
+> `storefront:read` too; it is named `Zen Cart plugin (Connect) - <store
 > host>` in TackQuote under Settings > Developer > API Keys, and counts as one of your TackQuote
 > plan's storefronts, all stores and plugins together (the Free plan includes one, so it works on
 > Free while it is your only connected store). Pressing Connect again for the same store
@@ -482,10 +483,13 @@ cart, or to one quote request, at once. It is off until you turn it on.
    `tack_quote_button.css` and `tack_quote_button.js`.
 2. On a store that already ran `install.sql`, run `zc_install/upgrade_option_grid.sql` once
    under Tools > Install SQL Patches. It can be run again without harm.
-3. Give the API key the `storefront:read` scope as well as `quotes:write`. A key made by
-   Connect with TackQuote carries `quotes:write` only, so with it the grid stays hidden: create
-   a key with both scopes in TackQuote under Settings > Developer > API Keys and paste it.
-4. Set **Show the size and color grid** to `true` under Configuration > TackQuote.
+3. Set **Show the size and color grid** to `true` under Configuration > TackQuote.
+4. Open Tools > TackQuote Test connection. The grid needs an API key with the `storefront:read`
+   scope as well as `quotes:write`. If yours was made before the grid, the page says that your API
+   key does not have permission for it: press **Connect with TackQuote** again to get a new key.
+   If you paste keys yourself, you can also create a new one in TackQuote under Settings >
+   Developer > API Keys with both permissions, *Quotes: Write* and *Storefront: Read*, and paste
+   it. Until then everything else keeps working with the old key.
 
 It appears where the quote button is, so no other template edit is needed. If your template has
 its own copy of `tpl_tack_quote_button.php`, copy the new one there too, and change the paths to
