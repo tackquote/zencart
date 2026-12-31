@@ -27,6 +27,8 @@
  *   G17 idOf(): keep the page's order (two orders of one choice become two ids).
  *   G18 breaksOf(): ignore products_priced_by_attribute.
  *   G19 the request endpoint: ignore `lines`.
+ *   G20 evaluate(): let layout() ask, or drop rulesBroken().
+ *   G21 countAsk(): always yes. layout(): forget the old layout.
  *
  * Run: php tests/OptionGridTest.php   (exit 0 = all passed)
  */
@@ -274,6 +276,9 @@ class ScriptedApi extends TackApiClient
     public $answers = array();
     public $calls = array();
     public $capabilities = array('lifecycle', 'option_grid');
+    /** The seller's rules: by combination id, and for the whole grid. */
+    public $rules = array();
+    public $totals = array();
 
     protected function transport($method, $path, $body = null, $base = null)
     {
@@ -287,16 +292,13 @@ class ScriptedApi extends TackApiClient
         if ($path !== '/storefront-pricing/option-grid') {
             return array('error' => 'refused', 'status' => 0, 'body' => '');
         }
-        if (isset($body['lines'])) {
-            return array('error' => null, 'status' => 200, 'body' => '{"status":"ok","answer":{"lines":[],"problems":[]}}');
-        }
         $cells = array();
         foreach ($body['variants'] as $variant) {
-            $cells[] = array('id' => $variant['id'], 'label' => $variant['name'], 'row' => array_search($variant['values'][0], $body['options'][0]['values'], true),
+            $cells[] = (isset($this->rules[$variant['id']]) ? $this->rules[$variant['id']] : array()) + array('id' => $variant['id'], 'label' => $variant['name'], 'row' => array_search($variant['values'][0], $body['options'][0]['values'], true),
                 'column' => array_search($variant['values'][1], $body['options'][1]['values'], true), 'unitPrice' => 999);
         }
 
-        return array('error' => null, 'status' => 200, 'body' => json_encode(array('status' => 'ok', 'grid' => array('rows' => array('Navy', 'Red'), 'cells' => $cells, 'breaks' => 'each'))));
+        return array('error' => null, 'status' => 200, 'body' => json_encode(array('status' => 'ok', 'grid' => array('rows' => array('Navy', 'Red'), 'cells' => $cells, 'breaks' => 'each') + $this->totals)));
     }
 
     public function last()
@@ -527,6 +529,71 @@ for ($i = 1; $i <= 101; $i++) {
     $many[] = line('3:' . $i . ',5:21', 1);
 }
 check('too many boxes', codes(data('check', $many)) === array('all TOO_MANY_LINES'));
+
+echo 'The seller\'s TackQuote allowance' . PHP_EOL;
+/** A store nobody has visited, with these rules of the seller. */
+function fresh($rules = array(), $totals = array())
+{
+    global $api;
+    Store::reset();
+    array_map('unlink', glob(DIR_FS_SQL_CACHE . '/tack_grid_*') ?: array());
+    $api->answers = $api->calls = array();
+    $api->rules = $rules;
+    $api->totals = $totals;
+}
+function grids()
+{
+    return count(array_filter($GLOBALS['api']->calls, function ($call) {
+        return $call[0] === 'POST /storefront-pricing/option-grid';
+    }));
+}
+/** Every kept layout is past its time. */
+function expire()
+{
+    foreach (glob(DIR_FS_SQL_CACHE . '/tack_grid_7_*') as $file) {
+        file_put_contents($file, json_encode(array('until' => 1) + json_decode(file_get_contents($file), true)));
+    }
+}
+fresh(array($navyS => array('min' => 12, 'step' => 6, 'max' => 18)));
+data('grid');
+check('the layout holds the seller\'s rules', codes(data('check', array(line($navyS, 5)))) === array($navyS . ' ORDER_MULTIPLE 6 use 12')
+    && codes(data('check', array(line($navyS, 6)))) === array($navyS . ' MIN_ORDER_QTY 12 use 12')
+    && codes(data('check', array(line($navyS, 24)))) === array($navyS . ' MAX_ORDER_QTY 18 use 18')
+    && codes(data('check', array(line($navyS, 20)))) === array($navyS . ' ORDER_MULTIPLE 6 use 18')
+    && codes(data('check', array(line($navyS, 12), line($redS, 1)))) === array());
+fresh(array(), array('minTotal' => 4, 'maxTotal' => 10));
+data('grid');
+check('and the totals across all options', codes(data('check', array(line($navyS, 1), line($redS, 2)))) === array('all MIN_PARENT_QTY 4')
+    && codes(data('check', array(line($navyS, 6), line($redS, 6)))) === array('all MAX_PARENT_QTY 10'));
+expire();
+for ($i = 1; $i < 60; $i++) {
+    data('check', array(line($navyS, $i)));
+}
+check('typed numbers never reach TackQuote, an old layout still speaks', grids() === 1 && codes(data('check', array(line($navyS, 1)))) === array('all MIN_PARENT_QTY 4'));
+fresh();
+data('check', array(line($navyS, 1)));
+check('not without a layout either', grids() === 0);
+$api->answers['/storefront-pricing/option-grid'] = array('error' => 'timeout', 'status' => 0, 'body' => '');
+data('grid');
+data('grid');
+check('no answer: not asked again on the next page', grids() === 1);
+fresh();
+for ($i = 0; $i < 230; $i++) {
+    Store::$values[3][0]['products_options_values_name'] = 'Small ' . $i;
+    data('grid');
+}
+check('a robot walking through products stops at 200 a day', grids() === 200);
+fresh();
+data('grid');
+expire();
+$asked = glob(DIR_FS_SQL_CACHE . '/tack_grid_asked_*');
+file_put_contents($asked[0], json_encode(array('day' => gmdate('Y-m-d'), 'asked' => 200)));
+$got = data('grid');
+check('and shoppers keep the layouts there are', $got['status'] === 'ok' && grids() === 1);
+file_put_contents($asked[0], json_encode(array('day' => '2020-01-01', 'asked' => 200)));
+data('grid');
+check('until the next day', grids() === 2);
+fresh();
 
 echo 'Into the cart' . PHP_EOL;
 Store::reset();
