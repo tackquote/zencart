@@ -369,7 +369,7 @@ if ($case !== '') {
 
 echo 'The shared grid' . PHP_EOL;
 $shared = file_get_contents(__DIR__ . '/../includes/templates/template_default/jscript/shared/tack_option_grid.js');
-check('is the same file as in TackQuote', hash('sha256', $shared) === '7904ca23c44857b369f5db27db89a6f9ad14316abcd3a3d3ba3f3be1c20d408e');
+check('is the same file as in TackQuote', hash('sha256', $shared) === 'b906f5559a8ceb050ce460f8ca726e4c2aabea3f634e7d557a517ca6c60fffb2');
 preg_match_all("/tackquote\.widget\.([a-z_]+)/", $shared, $m);
 $used = array_unique($m[1]);
 check('every sentence it can show is written here', $used && !array_diff($used, array_keys(TackOptionGrid::words())));
@@ -630,7 +630,7 @@ $got = data('add', array(line($navyS, 2), line($navyXl, 1)));
 check('added to the row the product page makes', $got['added'] === array($navyS, $navyXl) && $_SESSION['cart']->get_quantity($row) === 5.0 && count($_SESSION['cart']->contents) === 2);
 check('and the cart is told by option', $got['cart']['count'] === 6 && ((array) $got['cart']['units'])[$navyS] === 5);
 $got = data('add', array(line($navyS, 1), line('3:99,5:21', 1)));
-check('one that is gone stays out, with the reason', $got['added'] === array($navyS) && $got['refused'] === array('3:99,5:21') && ((array) $got['reasons'])['3:99,5:21'] === 'This option is no longer available');
+check('one that is gone stays out, with the reason', $got['added'] === array($navyS) && $got['refused'] === array('3:99,5:21') && ((array) $got['reasons'])['3:99,5:21'] === 'This option is no longer available.');
 Store::$product['products_quantity_order_min'] = '20';
 $got = data('add', array(line($navyS, 1)));
 check('below the smallest nothing goes in', $got['added'] === array() && $_SESSION['cart']->get_quantity($row) === 6.0);

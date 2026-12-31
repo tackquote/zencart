@@ -1058,7 +1058,7 @@ class TackOptionGrid
         return false;
     }
 
-    /** Why a box was not added, in one sentence without its full stop. */
+    /** Why a box was not added, in one sentence. */
     protected static function reason($problem)
     {
         $keys = array(
@@ -1074,10 +1074,10 @@ class TackOptionGrid
             'STORE_REFUSED' => 'grid_problem_store_refused',
         );
 
-        return rtrim(strtr(self::say($keys[$problem['code']]), array(
+        return strtr(self::say($keys[$problem['code']]), array(
             '{limit}' => (string) (isset($problem['limit']) ? $problem['limit'] : ''),
             '{count}' => (string) (isset($problem['actual']) ? $problem['actual'] : ''),
-        )), '.');
+        ));
     }
 
     /**
