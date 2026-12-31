@@ -32,7 +32,9 @@ if (!function_exists('curl_init')) {
 $port = 18000 + (getmypid() % 1000);
 $log = sys_get_temp_dir() . '/tack-fake-' . getmypid() . '.log';
 $server = proc_open(
-    array(PHP_BINARY, '-S', '127.0.0.1:' . $port, __DIR__ . '/admin-page/fake-tackquote.php'),
+    // A string, because proc_open() takes a list only from PHP 7.4. `exec`, so that
+    // proc_terminate() ends the server itself and not a shell around it.
+    'exec ' . escapeshellarg(PHP_BINARY) . ' -S 127.0.0.1:' . $port . ' ' . escapeshellarg(__DIR__ . '/admin-page/fake-tackquote.php'),
     array(0 => array('pipe', 'r'), 1 => array('file', '/dev/null', 'w'), 2 => array('file', '/dev/null', 'w')),
     $pipes,
     null,
@@ -168,6 +170,37 @@ $r = page(array('apiUrl' => $api . '/v1', 'apiKey' => 'good_key',
 check('forms: a saved list is shown escaped, slug reduced to its safe characters',
     strpos($r['html'], '&lt;script&gt;x&lt;/script&gt;') !== false && strpos($r['html'], "tack_quote_general_form('ab')") !== false
     && strpos($r['html'], '<script>x') === false);
+
+// The size and color grid: the page says when only the API key keeps it hidden.
+$ping = 'GET /v1/integrations/zencart/ping';
+$on = array('TACK_OPTION_GRID' => 'true');
+$notice = function ($r) {
+    return strpos($r['html'], 'id="tack-quote-grid-notice"') !== false;
+};
+$r = page(array('apiUrl' => $api . '/v1', 'apiKey' => 'old_key', 'config' => $on));
+check('grid: a key without the permission is told to connect again, or to make a new key',
+    $notice($r) && strpos($r['html'], 'Press &quot;Connect with TackQuote&quot; again') !== false
+    && strpos($r['html'], '&quot;Quotes: Write&quot; and &quot;Storefront: Read&quot;') !== false && $r['requests'] === $ping);
+check('grid: the answer is kept, so the next page does not ask',
+    preg_match('/configuration_value = &#039;(.*?)&#039;, last_modified/', $r['html'], $kept) === 1);
+$kept = stripslashes(htmlspecialchars_decode(isset($kept[1]) ? $kept[1] : '', ENT_QUOTES));
+$r = page(array('apiUrl' => $api . '/v1', 'apiKey' => 'old_key', 'config' => $on + array('TACK_GRID_SUPPORT' => $kept)));
+check('grid: and it still says so', $notice($r) && $r['requests'] === '');
+$r = page(array('apiUrl' => $api . '/v1', 'apiKey' => 'grid_key', 'config' => $on + array('TACK_GRID_SUPPORT' => $kept)));
+check('grid: a new key ends the message at once', !$notice($r) && $r['requests'] === $ping);
+$r = page(array('apiUrl' => $api . '/v1', 'apiKey' => 'old_key', 'post' => true,
+    'config' => $on + array('TACK_GRID_SUPPORT' => json_encode(array('needs_key' => false) + (array) json_decode($kept, true)))));
+check('grid: a passed test asks again', $notice($r) && $r['requests'] === $ping . "\n" . $ping && strpos($r['html'], 'Connected: TackQuote accepted') !== false);
+$r = page(array('apiUrl' => $api . '/v1', 'apiKey' => 'good_key', 'config' => $on));
+check('grid: an older TackQuote or an ended subscription: nothing is said about the key', !$notice($r) && $r['requests'] === $ping);
+$r = page(array('apiUrl' => $api . '/nowhere', 'apiKey' => 'old_key', 'config' => $on));
+check('grid: no answer: nothing is said about the key', !$notice($r) && $r['requests'] !== '');
+$r = page(array('apiUrl' => $api . '/v1', 'apiKey' => 'old_key', 'config' => array('TACK_OPTION_GRID' => 'false')));
+check('grid: switched off: nothing is said and nothing is asked', !$notice($r) && $r['requests'] === '');
+$r = page(array('apiUrl' => $api . '/v1', 'apiKey' => 'old_key', 'post' => true, 'token' => 'forged', 'config' => $on));
+check('grid: a refused test asks nothing', !$notice($r) && $r['requests'] === '');
+$r = page(array('apiUrl' => $api . '/v1', 'apiKey' => 'old_key', 'language' => 'french', 'config' => $on));
+check('grid: the message shows in a non-English admin too', $notice($r) && stripos($r['html'], 'Error') === false && stripos($r['html'], 'Warning:') === false);
 
 proc_terminate($server);
 proc_close($server);

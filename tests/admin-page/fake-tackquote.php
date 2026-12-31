@@ -17,6 +17,10 @@ if ($path === '/health' || $path === '/v1/health') {
 if ($path === '/v1/integrations/zencart/ping') {
     if ($key === 'good_key') {
         echo '{"ok":true,"tenantId":"00000000-0000-4000-8000-000000000001","capabilities":["lifecycle"]}';
+    } elseif ($key === 'old_key' || $key === 'grid_key') {
+        // The workspace may use the grid: `old_key` was made without storefront:read.
+        echo '{"ok":true,"tenantId":"00000000-0000-4000-8000-000000000001","capabilities":["lifecycle","'
+            . ($key === 'grid_key' ? 'option_grid' : 'option_grid_needs_key') . '"]}';
     } elseif ($key === 'html_key') {
         http_response_code(403);
         echo '{"statusCode":403,"message":"Plan <img src=x onerror=alert(1)> limit","error":"Forbidden"}';

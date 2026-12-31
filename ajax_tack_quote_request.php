@@ -71,6 +71,21 @@ if ($productQuery->EOF) {
     tack_json_error('Product not found.', 404);
 }
 
+// The size and color grid sends several options of this one product at once.
+$gridItems = null;
+if (isset($_POST['lines'])) {
+    $grid = function_exists('tack_quote_option_grid_service') ? tack_quote_option_grid_service() : null;
+    $gridProduct = $grid !== null ? $grid->product($productId) : null;
+    $gridLines = $gridProduct !== null ? TackOptionGrid::parseLines($_POST['lines']) : array();
+    if (count($gridLines) > 100) {
+        tack_json_error('Request at most 100 options at a time.', 422);
+    }
+    $gridItems = $gridProduct !== null ? $grid->quoteLines($gridProduct, $gridLines) : null;
+    if (!$gridItems) {
+        tack_json_error('Some of these options are no longer available. Reload the page and choose again.', 422);
+    }
+}
+
 $apiUrl = defined('TACK_API_URL') ? TACK_API_URL : '';
 $apiKey = defined('TACK_API_KEY') ? TACK_API_KEY : '';
 
@@ -87,7 +102,7 @@ $payload = array(
     'buyerEmail' => $email,
     'note' => $note,
     'source' => 'zencart',
-    'lineItems' => array(
+    'lineItems' => $gridItems !== null ? $gridItems : array(
         array(
             'sku' => $productQuery->fields['products_model'],
             'name' => $productQuery->fields['products_name'],

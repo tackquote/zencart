@@ -5,7 +5,8 @@
  * securityToken hidden field to a POST form; zen_output_string_protected() is
  * htmlspecialchars). The page's own code and the real TackApiClient (real cURL) run
  * unchanged. Called by AdminPageTest.php, one process per case, with the case as JSON
- * in argv[1]: {apiUrl, apiKey, post, token, language?, translated?, menuOnly?, noEnglishFile?}.
+ * in argv[1]: {apiUrl, apiKey, post, token, language?, translated?, menuOnly?, noEnglishFile?,
+ * config? (more configuration keys)}.
  */
 $case = json_decode($argv[1], true);
 $repo = dirname(__DIR__, 2);
@@ -17,6 +18,9 @@ define('TABLE_CONFIGURATION_GROUP', 'configuration_group');
 define('TABLE_CONFIGURATION', 'configuration');
 if (isset($case['savedForms'])) {
     define('TACK_GENERAL_FORMS', $case['savedForms']);
+}
+foreach (isset($case['config']) ? $case['config'] : array() as $k => $v) {
+    define($k, $v);
 }
 define('FILENAME_CONFIGURATION', 'configuration');
 define('TACK_API_URL', $case['apiUrl']);

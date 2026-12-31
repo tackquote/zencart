@@ -8,6 +8,10 @@
  * WRITES it to the configuration table (TACK_GENERAL_FORMS and TACK_GENERAL_FORMS_UNTIL,
  * hidden group 6), inserting those two rows the first time.
  *
+ * While the size and color grid is switched on, the page also says when only the API key keeps
+ * it hidden. That answer is the storefront's own (TACK_GRID_SUPPORT, kept for up to an hour);
+ * it is asked again when it is old and after a passed test.
+ *
  * Built the way Zen Cart's own admin pages are (admin/server_info.php): application_top,
  * admin_html_head.php (Zen Cart 1.5.7+), header.php, footer.php, application_bottom.php.
  * The test runs only on a POST from zen_draw_form(), which carries the admin session's
@@ -268,6 +272,23 @@ if ($tackQuoteVerdict === null && isset($_SESSION['tack_quote_connect_notice']) 
 }
 unset($_SESSION['tack_quote_connect_notice']);
 
+// The grid is on, and TackQuote says that only this key keeps it hidden: a key made before the
+// grid has no `storefront:read`. Nothing is said for any other reason, or beside a failed test.
+$tackQuoteGridNeedsKey = false;
+$tackQuoteGridFiles = array(
+    DIR_FS_CATALOG . 'includes/functions/extra_functions/tack_quote_registration.php',
+    DIR_FS_CATALOG . 'includes/functions/extra_functions/tack_quote_option_grid.php',
+);
+if (defined('TACK_OPTION_GRID') && TACK_OPTION_GRID === 'true'
+    && ($tackQuoteVerdict === null || $tackQuoteVerdict['ok'])
+    && is_file($tackQuoteGridFiles[0]) && is_file($tackQuoteGridFiles[1])
+    && is_file(DIR_FS_CATALOG . 'includes/classes/tack_option_grid.php')) {
+    require_once $tackQuoteGridFiles[0];
+    require_once $tackQuoteGridFiles[1];
+    $tackQuoteGrid = tack_quote_option_grid_service();
+    $tackQuoteGridNeedsKey = $tackQuoteGrid !== null && $tackQuoteGrid->needsKey($tackQuoteAction === 'test');
+}
+
 // The settings live in the "TackQuote" configuration group that install.sql created.
 $tackQuoteSettingsHref = '';
 $tackQuoteGroup = $db->Execute(
@@ -297,6 +318,9 @@ if (!$tackQuoteGroup->EOF) {
 
 <?php if ($tackQuoteVerdict !== null) { ?>
     <div class="alert <?php echo $tackQuoteVerdict['ok'] ? 'alert-success' : 'alert-danger'; ?>" role="status" id="tack-quote-verdict"><?php echo zen_output_string_protected($tackQuoteVerdict['text']); ?></div>
+<?php } ?>
+<?php if ($tackQuoteGridNeedsKey) { ?>
+    <div class="alert alert-warning" role="status" id="tack-quote-grid-notice"><?php echo zen_output_string_protected(TACK_QUOTE_TEXT_GRID_NEEDS_KEY); ?></div>
 <?php } ?>
 
     <dl class="dl-horizontal">
