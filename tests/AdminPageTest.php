@@ -32,7 +32,9 @@ if (!function_exists('curl_init')) {
 $port = 18000 + (getmypid() % 1000);
 $log = sys_get_temp_dir() . '/tack-fake-' . getmypid() . '.log';
 $server = proc_open(
-    array(PHP_BINARY, '-S', '127.0.0.1:' . $port, __DIR__ . '/admin-page/fake-tackquote.php'),
+    // A string, because proc_open() takes a list only from PHP 7.4. `exec`, so that
+    // proc_terminate() ends the server itself and not a shell around it.
+    'exec ' . escapeshellarg(PHP_BINARY) . ' -S 127.0.0.1:' . $port . ' ' . escapeshellarg(__DIR__ . '/admin-page/fake-tackquote.php'),
     array(0 => array('pipe', 'r'), 1 => array('file', '/dev/null', 'w'), 2 => array('file', '/dev/null', 'w')),
     $pipes,
     null,
