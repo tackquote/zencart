@@ -500,9 +500,9 @@ the scripts inside it if you moved them.
 - The product's minimum, maximum and units count all options together, or each alone, as its
   **Product Qty Min/Unit Mix** setting says. Quantity rules set in TackQuote apply as well.
 - **Calls to TackQuote:** what shoppers type is checked in your store. TackQuote is only asked how a
-  product's options lie in the grid and for its quantity rules, once in 12 hours for a product and
-  language, and for 200 products a day at most, so visitors cannot use up your monthly API calls. A rule
-  you change in TackQuote can take 12 hours to show.
+  product's options lie in the grid and for its quantity rules. The answer is kept 30 minutes, so a
+  rule you change in TackQuote shows within 30 minutes. Your store asks at most 60 times in five
+  minutes; a product past that shows its usual form until the next visit.
 - **Show grid prices to visitors**: set it to `false` to show the grid without prices to
   shoppers who are not signed in. Where your store hides its prices, the grid hides them too.
 - Zen Cart keeps no SKU for an option, so a quote line carries the product's model and its name

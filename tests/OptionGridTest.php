@@ -530,7 +530,7 @@ for ($i = 1; $i <= 101; $i++) {
 }
 check('too many boxes', codes(data('check', $many)) === array('all TOO_MANY_LINES'));
 
-echo 'The seller\'s TackQuote allowance' . PHP_EOL;
+echo 'What TackQuote is asked' . PHP_EOL;
 /** A store nobody has visited, with these rules of the seller. */
 function fresh($rules = array(), $totals = array())
 {
@@ -578,21 +578,40 @@ data('grid');
 data('grid');
 check('no answer: not asked again on the next page', grids() === 1);
 fresh();
-for ($i = 0; $i < 230; $i++) {
+for ($i = 0; $i < 90; $i++) {
     Store::$values[3][0]['products_options_values_name'] = 'Small ' . $i;
     data('grid');
 }
-check('a robot walking through products stops at 200 a day', grids() === 200);
+check('a robot walking through products stops at 60 calls in five minutes', grids() === 60);
 fresh();
 data('grid');
 expire();
 $asked = glob(DIR_FS_SQL_CACHE . '/tack_grid_asked_*');
-file_put_contents($asked[0], json_encode(array('day' => gmdate('Y-m-d'), 'asked' => 200)));
+file_put_contents($asked[0], json_encode(array('until' => time() + 60, 'asked' => 60)));
 $got = data('grid');
 check('and shoppers keep the layouts there are', $got['status'] === 'ok' && grids() === 1);
-file_put_contents($asked[0], json_encode(array('day' => '2020-01-01', 'asked' => 200)));
+file_put_contents($asked[0], json_encode(array('until' => time(), 'asked' => 60)));
 data('grid');
-check('until the next day', grids() === 2);
+check('until the five minutes are over', grids() === 2);
+$kept = json_decode(file_get_contents(DIR_FS_SQL_CACHE . '/tack_grid_7_' . (int) $_SESSION['languages_id'] . '.json'), true);
+check('a layout is kept 30 minutes', abs($kept['until'] - time() - 1800) < 5);
+expire();
+$api->answers['/storefront-pricing/option-grid'] = array('error' => 'timeout', 'status' => 0, 'body' => '');
+$before = grids();
+data('grid');
+$got = data('grid');
+check('TackQuote away: the old layout stays in use, and is asked for once', $got['status'] === 'ok' && grids() === $before + 1);
+$api->capabilities = null;
+check('no answer, and never had a grid: none', !$grid->isSupported());
+define('TACK_GRID_SUPPORT', json_encode(array('until' => 1, 'supported' => true) + json_decode(Store::$config['TACK_GRID_SUPPORT'], true)));
+$stays = $grid->isSupported();
+$kept = json_decode(Store::$config['TACK_GRID_SUPPORT'], true);
+check('no answer, and had one: it stays, asked again in half an hour', $stays && abs($kept['until'] - time() - 1800) < 5);
+$other = new TackOptionGrid($api, 'another key');
+check('but not for another key', !$other->isSupported());
+$api->capabilities = array('lifecycle');
+check('and an answer without it ends it', !$grid->isSupported());
+$api->capabilities = array('lifecycle', 'option_grid');
 fresh();
 
 echo 'Into the cart' . PHP_EOL;
