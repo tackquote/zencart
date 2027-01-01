@@ -198,6 +198,7 @@ tack-zencart/
         ├── classes/tack_api_client.php                         API client (cURL)
         ├── classes/tack_connect.php                            Connect with TackQuote (1.3.0)
         ├── classes/tack_general_forms.php                      1.4.0: General form link rules + frame
+        ├── classes/tack_agreed_order.php                       Orders at the prices of an accepted quote
         ├── classes/tack_option_grid.php                        Size and color grid
         ├── functions/extra_functions/tack_quote_option_grid.php  Size and color grid: is it on?
         ├── functions/extra_functions/tack_quote_general_forms.php  1.4.0: tack_quote_general_form()
@@ -429,7 +430,40 @@ leaving a stale product live.
 - `note` is the first status-history comment, if any.
 - `orderedAt` is ISO-8601 with an offset, not a bare MySQL `DATETIME`.
 
+### `POST /tack-connector/priced-orders`
+
+The order of an accepted quote, with everything the buyer accepted. TackQuote uses it when
+`GET /tack-connector/` lists the capability `priced_orders`; an older connector gets
+`POST /orders`, as before.
+
+```json
+{ "reference": "tqo_0123456789abcdef01234567",
+  "customer": { "email": "buyer@acme.com", "firstName": "Bea", "lastName": "Buyer" },
+  "currency": "EUR", "note": "TackQuote Q-000123",
+  "lines": [ { "productId": 7, "option": "5:50,6:60", "quantity": 10, "unitPrice": "17.9910", "lineTotal": "179.91" } ],
+  "discount": "5.00", "charges": "0.00", "shipping": "12.00", "tax": "8.00", "total": "194.91" }
+```
+
+Amounts are text in the order's currency, and prices are without tax. `option` names the chosen
+options as the size and color grid does (`<option id>:<value id>`), and can be left out.
+
+- The options are written to `orders_products_attributes`. Their price is 0 there, because the
+  agreed unit price already holds it.
+- **Never at another total.** The unit price times the quantity must be the line total, and the
+  lines, discount, charges, shipping and tax must add up to the total, in the currency's own
+  decimals. If not, nothing is written and the answer names the line:
+  `{ "error": "…", "code": "line_total_mismatch", "line": 0 }`.
+- **Sent twice, placed once.** The `reference` is kept with the order (`orders.coupon_code`). A
+  second request with it answers `200`, `"replayed": true` and the order already placed.
+- The discount, other charges, shipping and tax are `orders_total` rows.
+- `roundedLines` lists lines that the Zen Cart admin shows with a rounded unit price. It rounds
+  the price before it multiplies. The order total is the agreed one.
+- A product whose option the quote does not name is still placed, and its line is in
+  `optionsMissing`; TackQuote tells the seller to choose it.
+
 ### `POST /tack-connector/orders`
+
+The request an older TackQuote sends, and the one for an order without agreed totals.
 
 ```json
 { "customer": { "email": "buyer@acme.com", "firstName": "Bea", "lastName": "Buyer" },
@@ -554,8 +588,8 @@ Tests: `php tests/OptionGridTest.php` and `node tests/option-grid-browser.test.j
   connector half with
   `curl -H "Authorization: Bearer <token>" {store}/tack-connector/` or
   TackQuote's own Test connection.
-- **Order options/attributes** are not carried by `POST /orders`; simple product
-  lines only. Nothing is written to `orders_products_attributes`.
+- **Order options/attributes** are carried by `POST /priced-orders` only, never by
+  `POST /orders`.
 - **No outbound webhook.** `ZenCartService.importPluginOrder` /
   `POST /v1/integrations/zencart/order-sync` exist on the TackQuote side for
   parity with the WooCommerce plugin, but nothing in this module calls them —

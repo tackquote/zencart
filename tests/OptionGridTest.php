@@ -16,6 +16,7 @@
  *   G6 breaksOf(): invert products_mixed_discount_quantity.
  *   G7 pricesOf(): forget what the cart holds.
  *   G8 respond(): accept any token for `add`.
+ *   G0 quoteLines(): drop the store_ids check -> "model, name with the options".
  *   G9 quoteLines(): send externalProductId, or accept another product's option.
  *   G10 add(): report every line as added.
  *   G11 add(): pass only the typed units (add_cart() sets a quantity).
@@ -646,6 +647,11 @@ $_SESSION['currency'] = 'EUR';
 $items = $grid->quoteLines($grid->product(7), array($navyXl => 3));
 check('model, name with the options, net price in the store\'s currency', $items === array(array(
     'sku' => 'SHIRT', 'name' => 'Work shirt & tie (Color: Navy, Size: XL)', 'quantity' => 3, 'unitPrice' => 12.5)));
+$api->capabilities = array('option_grid', 'store_line_ids');
+$items = $grid->quoteLines($grid->product(7), array($navyXl => 3));
+check('product and options named in the store, once TackQuote takes them',
+    $items[0]['storeProductId'] === '7' && $items[0]['storeOption'] === $navyXl && !isset($items[0]['externalProductId']));
+$api->capabilities = array('lifecycle', 'option_grid');
 check('not another product\'s option', $grid->quoteLines($grid->product(7), array($navyXl => 3, '3:99,5:21' => 1)) === null);
 check('no lines, no request', $grid->quoteLines($grid->product(7), array()) === null);
 check('lines are read strictly', TackOptionGrid::parseLines('[{"id":"3:11,5:21","quantity":"2"},{"id":"3:11,5:21","quantity":1},{"id":"x","quantity":1},{"id":"3:12","quantity":-1}]') === array($navyS => 3)

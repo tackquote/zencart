@@ -47,6 +47,7 @@ jobs:
           php tests/ButtonAssetsTest.php
           php tests/RegistrationFormTest.php
           php tests/OptionGridTest.php
+          php tests/AgreedOrderTest.php
 
       - name: Build release artifact(s)
         run: bash scripts/package.sh dist

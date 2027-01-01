@@ -35,6 +35,9 @@ class TackOptionGrid
     /** Listed instead of CAPABILITY when only the API key is in the way: it lacks `storefront:read`. */
     const CAPABILITY_NEEDS_KEY = 'option_grid_needs_key';
 
+    /** A quote line may name its product and options (see quoteLines()). */
+    const CAPABILITY_STORE_IDS = 'store_line_ids';
+
     /** The route's own bounds. */
     const MIN_VARIANTS = 2;
     const MAX_VARIANTS = 500;
@@ -116,7 +119,7 @@ class TackOptionGrid
     /**
      * @param bool $again
      *
-     * @return array supported, needs_key: both true or false
+     * @return array supported, needs_key, store_ids: each true or false
      */
     private function support($again)
     {
@@ -126,6 +129,7 @@ class TackOptionGrid
             return array(
                 'supported' => $kept['supported'] === true,
                 'needs_key' => isset($kept['needs_key']) && $kept['needs_key'] === true,
+                'store_ids' => isset($kept['store_ids']) && $kept['store_ids'] === true,
             );
         }
         $capabilities = $this->client->capabilities();
@@ -135,6 +139,9 @@ class TackOptionGrid
         $support = array(
             'supported' => $supported,
             'needs_key' => !$supported && is_array($capabilities) && in_array(self::CAPABILITY_NEEDS_KEY, $capabilities, true),
+            'store_ids' => is_array($capabilities)
+                ? in_array(self::CAPABILITY_STORE_IDS, $capabilities, true)
+                : isset($kept['account'], $kept['store_ids']) && $kept['account'] === $this->account && $kept['store_ids'] === true,
         );
         tack_quote_config_write('TACK_GRID_SUPPORT', (string) json_encode($support + array(
             'account' => $this->account,
@@ -422,7 +429,9 @@ class TackOptionGrid
      * in the store's default currency (as the single product request sends).
      *
      * No `externalProductId`: TackQuote would take the line for the product itself and
-     * write this line's name and price over the synced one.
+     * write this line's name and price over the synced one. `storeProductId` and
+     * `storeOption` name it for the order of the quote, and only when TackQuote lists the
+     * capability: an older one refuses a field it does not know, and the request with it.
      *
      * @param array $product
      * @param array $lines combination id => units
@@ -436,6 +445,7 @@ class TackOptionGrid
             return null;
         }
         $prices = $this->pricesOf($product, $lines, $options['combinations'], array());
+        $support = $this->support(false);
         $out = array();
         foreach ($lines as $id => $quantity) {
             $out[] = array(
@@ -443,7 +453,9 @@ class TackOptionGrid
                 'name' => self::plain($product['products_name'] . ' (' . $options['combinations'][$id]['name'] . ')', 500),
                 'quantity' => $quantity,
                 'unitPrice' => round($prices[$id], 4),
-            );
+            ) + ($support['store_ids']
+                ? array('storeProductId' => (string) (int) $product['products_id'], 'storeOption' => (string) $id)
+                : array());
         }
 
         return $out;
