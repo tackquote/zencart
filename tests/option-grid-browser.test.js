@@ -96,6 +96,19 @@ test('green, red and amber are used only where they can be read', () => {
   assert.deepEqual(on(20), [[143, 216, 168], [255, 180, 171], [255, 204, 128]]);
   assert.deepEqual(on(179), [black, black, black], '#b3b3b3');
 
+  // WCAG 2 contrast, worked out here on its own.
+  const light = (c) => {
+    const [r, g, b] = c.map((n) => (n / 255 <= 0.04045 ? n / 255 / 12.92 : ((n / 255 + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05;
+  };
+  for (let gray = 0; gray <= 255; gray++) {
+    for (const c of on(gray)) {
+      const pair = [light(c), light([gray, gray, gray])];
+      const ratio = Math.max(...pair) / Math.min(...pair);
+      assert.ok(ratio >= 4.5, `${c} on gray ${gray} is ${ratio.toFixed(2)}:1`);
+    }
+  }
+
   // The same colors as the shared grid's own.
   const sheet = fs.readFileSync(js('shared/tack_option_grid.js'), 'utf8');
   for (const [name, i] of [['good', 0], ['bad', 1], ['warn', 2]]) {
