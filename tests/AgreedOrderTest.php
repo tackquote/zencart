@@ -20,14 +20,22 @@
  *   A11 read(): accept any quantity -> "half a piece".
  *   A12 inStoreCurrency(): never fill `rounded` -> "the admin shows differently".
  *   A13 products(): `incomplete` always false -> "without its option".
+ *   A14 placeLocked(): drop the order_deleted answer -> "deleted in the store".
+ *   A15 isCancelled(): always false -> "says when the store has cancelled".
+ *   A16 write(): drop `$addresses +` -> "ready to ship".
+ *   A17 addressColumns(): do not cut -> "longer than its column".
+ *   A18 products(): drop option_twice -> "one option with two values".
+ *   A19 products(): drop option_display_only -> "a value set to display only".
+ *   A20 capabilities(): list it without hasTable() -> "may not create the table".
  *
  * Run: php tests/AgreedOrderTest.php   (exit 0 = all passed)
  */
 
 foreach (array('ORDERS', 'ORDERS_PRODUCTS', 'ORDERS_PRODUCTS_ATTRIBUTES', 'ORDERS_TOTAL', 'ORDERS_STATUS_HISTORY', 'ORDERS_STATUS',
-    'PRODUCTS', 'PRODUCTS_DESCRIPTION', 'PRODUCTS_ATTRIBUTES', 'PRODUCTS_OPTIONS', 'PRODUCTS_OPTIONS_VALUES', 'CUSTOMERS', 'CURRENCIES') as $table) {
+    'PRODUCTS', 'PRODUCTS_DESCRIPTION', 'PRODUCTS_ATTRIBUTES', 'PRODUCTS_OPTIONS', 'PRODUCTS_OPTIONS_VALUES', 'CUSTOMERS', 'CURRENCIES', 'COUNTRIES', 'ZONES') as $table) {
     define('TABLE_' . $table, 'zc_' . strtolower($table));
 }
+define('DB_PREFIX', 'zc_');
 define('PRODUCTS_OPTIONS_TYPE_SELECT', 0);
 define('PRODUCTS_OPTIONS_TYPE_RADIO', '2');
 define('DEFAULT_ORDERS_STATUS_ID', '1');
@@ -69,8 +77,23 @@ class FakeRows
     }
 }
 
+/** The real class, with the one statement that goes around `$db->Execute()` stood in for. */
+class TestOrder extends TackAgreedOrder
+{
+    protected function createTable($sql)
+    {
+        global $db;
+        $db->ownTable = $db->ownTable || ($db->mayCreate && strpos($sql, 'CREATE TABLE IF NOT EXISTS zc_tackquote_order (') === 0);
+    }
+}
+
 class FakeDb
 {
+    public $ownTable = false;
+    public $mayCreate = true;
+    /** reference => array(orders_id, placed) */
+    public $kept = array();
+    public $statusName = 'Pending';
     /** table => id => row */
     public $tables = array();
     public $locked = false;
@@ -132,15 +155,36 @@ class FakeDb
         if (strpos($sql, 'GET_LOCK') !== false) {
             return new FakeRows(array(array('got' => $this->locked ? 0 : 1)));
         }
-        if (preg_match("/coupon_code = '([^']*)'/", $sql, $m)) {
-            $found = array();
-            foreach (isset($this->tables['zc_orders']) ? $this->tables['zc_orders'] : array() as $id => $row) {
-                if ($row['coupon_code'] === $m[1]) {
-                    $found[] = array('orders_id' => $id, 'orders_status' => $row['orders_status']);
-                }
-            }
+        if ($sql === "SHOW TABLES LIKE 'zc\\_tackquote\\_order'") {
+            return new FakeRows($this->ownTable ? array(array('t' => 'zc_tackquote_order')) : array());
+        }
+        if ($sql === 'SHOW COLUMNS FROM zc_orders') {
+            return new FakeRows(array(
+                array('Field' => 'delivery_city', 'Type' => 'varchar(32)'),
+                array('Field' => 'delivery_address_format_id', 'Type' => 'int(5)'),
+            ));
+        }
+        if (preg_match("/^REPLACE INTO zc_tackquote_order .*VALUES \('(\w+)', (\d+), (\d), now\(\)\)$/s", $sql, $m)) {
+            $this->kept[$m[1]] = array('orders_id' => (int) $m[2], 'placed' => $m[3]);
 
-            return new FakeRows($found);
+            return new FakeRows(array());
+        }
+        if (preg_match("/FROM zc_tackquote_order t.*t\.reference = '(\w+)'/s", $sql, $m)) {
+            if (!isset($this->kept[$m[1]])) {
+                return new FakeRows(array());
+            }
+            $id = $this->kept[$m[1]]['orders_id'];
+
+            return new FakeRows(array($this->kept[$m[1]] + array('orders_status' => isset($this->tables['zc_orders'][$id]) ? $this->tables['zc_orders'][$id]['orders_status'] : null)));
+        }
+        if (strpos($sql, 'SELECT orders_status_name FROM zc_orders_status') === 0) {
+            return new FakeRows(array(array('orders_status_name' => $this->statusName)));
+        }
+        if (strpos($sql, 'FROM zc_countries') !== false) {
+            return new FakeRows(strpos($sql, "'US'") !== false ? array(array('countries_id' => 223, 'countries_name' => 'United States', 'address_format_id' => 2)) : array());
+        }
+        if (strpos($sql, 'FROM zc_zones WHERE zone_country_id = 223') !== false) {
+            return new FakeRows(strpos($sql, "'CA'") !== false ? array(array('zone_name' => 'California')) : array());
         }
         if (preg_match("/FROM zc_currencies WHERE code = '(\w+)'/", $sql, $m)) {
             return new FakeRows(isset($this->currencies[$m[1]]) ? array(array('code' => $m[1]) + $this->currencies[$m[1]]) : array());
@@ -162,6 +206,8 @@ class FakeDb
             return new FakeRows(array(
                 $row + array('options_id' => 1, 'options_values_id' => 11, 'products_options_name' => 'Size', 'products_options_type' => 0, 'products_options_values_name' => 'Large'),
                 $row + array('options_id' => 2, 'options_values_id' => 21, 'products_options_name' => 'Color', 'products_options_type' => 2, 'products_options_values_name' => 'Red'),
+                array('attributes_display_only' => 1) + $row + array('options_id' => 1, 'options_values_id' => 12, 'products_options_name' => 'Size', 'products_options_type' => 0, 'products_options_values_name' => 'Small'),
+                $row + array('options_id' => 1, 'options_values_id' => 13, 'products_options_name' => 'Size', 'products_options_type' => 0, 'products_options_values_name' => 'Medium'),
                 // A gift message: text, not a choice.
                 $row + array('options_id' => 3, 'options_values_id' => 0, 'products_options_name' => 'Message', 'products_options_type' => 1, 'products_options_values_name' => 'TEXT'),
             ));
@@ -169,7 +215,7 @@ class FakeDb
         if (preg_match('/WHERE o\.orders_id = (\d+)/', $sql, $m)) {
             $order = $this->tables['zc_orders'][(int) $m[1]];
 
-            return new FakeRows(array($order + array('decimal_places' => $this->currencies[$order['currency']]['decimal_places'], 'orders_status_name' => 'Pending')));
+            return new FakeRows(array($order + array('decimal_places' => $this->currencies[$order['currency']]['decimal_places'], 'orders_status_name' => $this->statusName)));
         }
 
         return new FakeRows(array());
@@ -194,7 +240,7 @@ function place($over = array(), $fake = null)
 {
     global $db;
     $db = $fake === null ? new FakeDb() : $fake;
-    $placer = new TackAgreedOrder();
+    $placer = new TestOrder();
 
     // Through JSON, as the connector reads it.
     return $placer->place(json_decode(json_encode(quote($over)), true), 1);
@@ -231,8 +277,34 @@ check('a full order has nothing to warn about', $body['roundedLines'] === array(
 
 list($status, $again) = place(array(), $db);
 check('the same order sent twice is placed once', $status === 200 && $again['id'] === $body['id'] && $again['replayed'] === true && count($db->rows('zc_orders')) === 1, $again);
+check('the coupon column of the store\'s reports is left alone', !isset($order['coupon_code']), $order);
+$db->statusName = 'Cancelled';
+list($status, $again) = place(array(), $db);
+check('a second request says when the store has cancelled the order', $status === 200 && $again['replayed'] === true && $again['cancelled'] === true && $again['status'] === 'Cancelled', $again);
+$db->statusName = 'Pending';
 place(array('reference' => 'tqo_ffffffffffffffffffffffff'), $db);
 check('another quote is another order', count($db->rows('zc_orders')) === 2);
+
+unset($db->tables['zc_orders'][$body['id']]);
+list($status, $again) = place(array(), $db);
+check('an order deleted in the store is not placed again', $status === 409 && $again['code'] === 'order_deleted' && $again['id'] === $body['id'] && count($db->rows('zc_orders')) === 1, $again);
+
+$strict = new FakeDb();
+$strict->mayCreate = false;
+list($status, $body) = place(array(), $strict);
+$placer = new TestOrder();
+check('a store that may not create the table does not offer priced orders', $placer->capabilities() === array() && $status === 409 && $body['code'] === 'not_ready' && !$strict->rows('zc_orders'), $body);
+
+$ship = array('firstName' => 'Dock', 'lastName' => 'Two', 'company' => 'Acme', 'street' => '1 Main St', 'street2' => 'Unit 4', 'city' => 'Fresno', 'region' => 'CA', 'postcode' => '93650', 'country' => 'US', 'phone' => '555 0100');
+place(array('shippingAddress' => $ship));
+$order = $db->rows('zc_orders');
+check('the quote\'s address is on the order, ready to ship', $order[0]['delivery_name'] === 'Dock Two' && $order[0]['delivery_street_address'] === '1 Main St' && $order[0]['delivery_state'] === 'California'
+    && $order[0]['delivery_country'] === 'United States' && $order[0]['delivery_address_format_id'] === '2' && $order[0]['customers_telephone'] === '555 0100', $order);
+check('an address the quote does not have stays blank', !isset($order[0]['billing_street_address']) && $order[0]['billing_name'] === "Ana O'Dea", $order);
+place(array('shippingAddress' => array('city' => str_repeat('a', 40)) + $ship));
+$order = $db->rows('zc_orders');
+$history = $db->rows('zc_orders_status_history');
+check('an address part longer than its column is cut, and whole in the comment', strlen($order[0]['delivery_city']) === 32 && strpos($history[0]['comments'], str_repeat('a', 40)) !== false, $history);
 
 $busy = new FakeDb();
 $busy->locked = true;
@@ -260,6 +332,8 @@ check('an amount of zero has no row', count($db->rows('zc_orders_total')) === 2)
 refused('names the line whose price does not come to its agreed total', two(array('unitPrice' => '10.01')), 'line_total_mismatch', 1);
 refused('refuses an order that does not add up', array('total' => '219.44'), 'total_mismatch');
 refused('refuses an option of another product', two(array('option' => '1:11')), 'unknown_option', 1);
+refused('refuses one option with two values', two(array('productId' => 8, 'option' => '1:11,1:13')), 'option_twice', 1);
+refused('refuses a value set to display only', two(array('productId' => 8, 'option' => '1:12,2:21')), 'option_display_only', 1);
 refused('refuses an unknown product', two(array('productId' => 99)), 'unknown_product', 1);
 refused('refuses a disabled product', two(array('productId' => 9)), 'product_disabled', 1);
 refused('refuses half a piece', two(array('quantity' => 2.5)), 'invalid_line', 1);
@@ -302,7 +376,10 @@ file_put_contents($store . '/includes/application_top.php', '<?php
 define("DIR_FS_CATALOG", ' . var_export($store . '/', true) . ');
 define("TACK_CONNECTOR_TOKEN", "store-token");
 $_SESSION = array("languages_id" => 1);
-$db = null;
+define("DB_PREFIX", "");
+class Found { public $EOF = false; public $fields = array(); }
+class Db { public function Execute($sql) { return new Found(); } }
+$db = new Db();
 ');
 file_put_contents($store . '/run.php', '<?php
 $_SERVER["REQUEST_METHOD"] = $argv[1];

@@ -37,10 +37,65 @@ class TackAgreedOrder
     const OPTION = '/^[1-9]\d{0,9}:[1-9]\d{0,9}(?:,[1-9]\d{0,9}:[1-9]\d{0,9}){0,9}$/D';
 
     /**
+     * The module's own table: which order was placed for which reference. Not a column of
+     * `orders`: the admin's referral report prints `coupon_code` as a coupon
+     * (admin/stats_customers_referrals.php), and an order editor can write it over.
+     */
+    const TABLE = 'tackquote_order';
+
+    /** @return array what this store tells TackQuote it can do */
+    public function capabilities()
+    {
+        return $this->hasTable() ? array(self::CAPABILITY) : array();
+    }
+
+    /**
+     * The table, made here when the store does not have it: a store that updates the files
+     * runs no SQL. Uninstalling leaves it, so a store that installs the module again still
+     * knows its orders.
+     *
+     * @return bool false when the database user may not create a table
+     */
+    private function hasTable()
+    {
+        global $db;
+
+        $look = "SHOW TABLES LIKE '" . addcslashes(DB_PREFIX . self::TABLE, '_%') . "'";
+        if (!$db->Execute($look)->EOF) {
+            return true;
+        }
+        $this->createTable(
+            "CREATE TABLE IF NOT EXISTS " . DB_PREFIX . self::TABLE . " (
+               reference varchar(40) NOT NULL,
+               orders_id int(11) NOT NULL default 0,
+               placed tinyint(1) NOT NULL default 0,
+               date_added datetime NOT NULL,
+               PRIMARY KEY (reference),
+               KEY idx_orders_id_tack (orders_id)
+             )"
+        );
+
+        return !$db->Execute($look)->EOF;
+    }
+
+    /** Not `$db->Execute()`: that ends the whole request when the database refuses. */
+    protected function createTable($sql)
+    {
+        global $db;
+
+        try {
+            mysqli_query($db->link, $sql);
+        } catch (Throwable $e) {
+            // Looked for again above. mysqli answers false or throws, by PHP version.
+        }
+    }
+
+    /**
      * Place the order, or say what is wrong.
      *
      * 201 with the new order; 200 with the order already placed for this `reference`, so a
-     * request sent twice places one order; else `{error, code, line}`.
+     * request sent twice places one order (`cancelled` when the store has cancelled it
+     * since); else `{error, code, line}`.
      *
      * @param mixed $data       the decoded JSON body
      * @param int   $languageId
@@ -58,6 +113,10 @@ class TackAgreedOrder
         $currency = $this->currency($order['currency']);
         if ($currency === null) {
             return array(422, self::refuse('unknown_currency', 'Currency ' . $order['currency'] . ' is not set up in this store.'));
+        }
+
+        if (!$this->hasTable()) {
+            return array(409, self::refuse('not_ready', 'The database user of this store may not create the table ' . DB_PREFIX . self::TABLE . '.'));
         }
 
         // Two requests for one quote can arrive together (a retry while the first still
@@ -85,16 +144,20 @@ class TackAgreedOrder
     {
         global $db;
 
-        // `orders.coupon_code` is the code of the coupon used at checkout, which this order
-        // never has. Core reads it only for an `ot_coupon` row (order.php query()), and the
-        // reference is written with the order itself, so no order exists without it.
-        $existing = $db->Execute(
-            "SELECT orders_id, orders_status FROM " . TABLE_ORDERS . "
-             WHERE coupon_code = '" . $order['reference'] . "' ORDER BY orders_id ASC LIMIT 1"
+        $kept = $db->Execute(
+            "SELECT t.orders_id, t.placed, o.orders_status
+             FROM " . DB_PREFIX . self::TABLE . " t
+             LEFT JOIN " . TABLE_ORDERS . " o ON o.orders_id = t.orders_id
+             WHERE t.reference = '" . $order['reference'] . "'"
         );
-        if (!$existing->EOF) {
-            $id = (int) $existing->fields['orders_id'];
-            if ((int) $existing->fields['orders_status'] > 0) {
+        $id = $kept->EOF ? 0 : (int) $kept->fields['orders_id'];
+        $status = $id > 0 ? $kept->fields['orders_status'] : null;
+        $placed = $id > 0 && (int) $kept->fields['placed'] === 1;
+        if ($status === null && $placed) {
+            return array(409, self::refuse('order_deleted', 'Order ' . $id . ' was placed for this quote and has been deleted in this store.') + array('id' => $id));
+        }
+        if ($status !== null) {
+            if ($placed || (int) $status > 0) {
                 return array(200, $this->answer($id, $languageId, true));
             }
             // Ours and never finished: the status is set last, in write(). Zen Cart's order
@@ -114,6 +177,21 @@ class TackAgreedOrder
         }
 
         return array(201, $this->write($order, $currency, $products, $money, $languageId));
+    }
+
+    /**
+     * @param string $reference
+     * @param int    $id
+     * @param int    $placed    1 once every row of the order is written
+     */
+    private function keep($reference, $id, $placed)
+    {
+        global $db;
+
+        $db->Execute(
+            "REPLACE INTO " . DB_PREFIX . self::TABLE . " (reference, orders_id, placed, date_added)
+             VALUES ('" . $reference . "', " . (int) $id . ", " . (int) $placed . ", now())"
+        );
     }
 
     /**
@@ -151,6 +229,8 @@ class TackAgreedOrder
             'note' => self::text($data, 'note', 1000),
             'lines' => array(),
         );
+        $order['billing'] = self::address($data, 'billingAddress', $order['name']);
+        $order['shipping_to'] = self::address($data, 'shippingAddress', $order['name']);
         foreach (array('discount', 'charges', 'shipping', 'tax', 'total') as $key) {
             $order[$key] = self::amount($data, $key);
             if ($order[$key] === null) {
@@ -275,6 +355,7 @@ class TackAgreedOrder
         }
 
         $options = array();
+        $displayed = array();
         $rows = $db->Execute(
             "SELECT pa.products_id, pa.options_id, pa.options_values_id, pa.attributes_display_only,
                     popt.products_options_name, popt.products_options_type, pov.products_options_values_name
@@ -293,6 +374,8 @@ class TackAgreedOrder
                 $options[(int) $row['products_id']][(int) $row['options_id']]['name'] = (string) $row['products_options_name'];
                 if ((int) $row['attributes_display_only'] !== 1) {
                     $options[(int) $row['products_id']][(int) $row['options_id']]['values'][(int) $row['options_values_id']] = (string) $row['products_options_values_name'];
+                } else {
+                    $displayed[(int) $row['products_id']][(int) $row['options_id'] . ':' . (int) $row['options_values_id']] = true;
                 }
             }
             $rows->MoveNext();
@@ -311,7 +394,13 @@ class TackAgreedOrder
             $chosen = array();
             foreach ($line['option'] === '' ? array() : explode(',', $line['option']) as $pair) {
                 list($optionId, $valueId) = array_map('intval', explode(':', $pair));
-                if (isset($chosen[$optionId]) || !isset($own[$optionId]['values'][$valueId])) {
+                if (isset($displayed[$id][$optionId . ':' . $valueId])) {
+                    return self::refuse('option_display_only', 'Line ' . ($i + 1) . ': the chosen option is set to display only.', $i);
+                }
+                if (isset($chosen[$optionId])) {
+                    return self::refuse('option_twice', 'Line ' . ($i + 1) . ': one option has two values.', $i);
+                }
+                if (!isset($own[$optionId]['values'][$valueId])) {
                     return self::refuse('unknown_option', 'Line ' . ($i + 1) . ': the chosen option is no longer in this store.', $i);
                 }
                 $chosen[$optionId] = array('name' => $own[$optionId]['name'], 'valueId' => $valueId, 'value' => $own[$optionId]['values'][$valueId]);
@@ -349,15 +438,15 @@ class TackAgreedOrder
         );
         $customer = $db->Execute($sql);
 
+        list($addresses, $cut) = $this->addressColumns($order);
         // Status 0 until every row is there (see placeLocked()).
-        $this->insert(TABLE_ORDERS, array(
+        $this->insert(TABLE_ORDERS, $addresses + array(
             'customers_id' => $customer->EOF ? 0 : (int) $customer->fields['customers_id'],
             'customers_name' => $order['name'],
             'customers_email_address' => $order['email'],
             'delivery_name' => $order['name'],
             'billing_name' => $order['name'],
             'payment_method' => 'TackQuote',
-            'coupon_code' => $order['reference'],
             'orders_status' => 0,
             'currency' => $currency['code'],
             'currency_value' => $money['rate'],
@@ -367,6 +456,7 @@ class TackAgreedOrder
             'language_code' => defined('DEFAULT_LANGUAGE') ? (string) DEFAULT_LANGUAGE : 'en',
         ), array('date_purchased', 'last_modified'));
         $id = (int) $db->insert_ID();
+        $this->keep($order['reference'], $id, 0);
 
         $incomplete = array();
         foreach ($order['lines'] as $i => $line) {
@@ -435,10 +525,11 @@ class TackAgreedOrder
             'orders_id' => $id,
             'orders_status_id' => $statusId,
             'customer_notified' => 0,
-            'comments' => trim('Created from TackQuote. ' . $order['note']),
+            'comments' => trim('Created from TackQuote. ' . $order['note'] . $cut),
             'updated_by' => 'TackQuote connector',
         ), array('date_added'));
         $db->Execute("UPDATE " . TABLE_ORDERS . " SET orders_status = " . $statusId . " WHERE orders_id = " . $id);
+        $this->keep($order['reference'], $id, 1);
 
         return $this->answer($id, $languageId, false, $money['rounded'], $incomplete);
     }
@@ -459,7 +550,7 @@ class TackAgreedOrder
         global $db;
 
         $row = $db->Execute(
-            "SELECT o.order_total, o.currency, o.currency_value, c.decimal_places, os.orders_status_name
+            "SELECT o.orders_status, o.order_total, o.currency, o.currency_value, c.decimal_places, os.orders_status_name
              FROM " . TABLE_ORDERS . " o
              LEFT JOIN " . TABLE_CURRENCIES . " c ON c.code = o.currency
              LEFT JOIN " . TABLE_ORDERS_STATUS . " os
@@ -477,7 +568,138 @@ class TackAgreedOrder
             'replayed' => (bool) $replayed,
             'roundedLines' => $rounded,
             'optionsMissing' => $incomplete,
+            'cancelled' => $this->isCancelled((int) $row->fields['orders_status']),
         );
+    }
+
+    /**
+     * Whether the store has called an order off. Zen Cart ships no such status (Pending,
+     * Processing, Delivered, Update): a store adds its own, so it is known by its name.
+     */
+    private function isCancelled($statusId)
+    {
+        global $db;
+
+        $rows = $db->Execute("SELECT orders_status_name FROM " . TABLE_ORDERS_STATUS . " WHERE orders_status_id = " . (int) $statusId);
+        while (!$rows->EOF) {
+            if (preg_match('/^(?:cancell?ed|denied|failed|refunded|chargeback|expired|void(?:ed)?)$/i', trim((string) $rows->fields['orders_status_name'])) === 1) {
+                return true;
+            }
+            $rows->MoveNext();
+        }
+
+        return false;
+    }
+
+    /**
+     * The quote's addresses in the columns core's own `order` class writes. The country is
+     * this store's name for the code, with its address format, and the state its name too.
+     * An address the quote does not have stays blank, never invented.
+     *
+     * The columns are short (a city is 32 characters up to v1.5.8a, 128 from v2.1.0), and a
+     * strict database refuses more. What does not fit is cut, and the whole address goes
+     * into the order's first comment.
+     *
+     * @param array $order
+     *
+     * @return array array(column => value, text to add to the comment)
+     */
+    private function addressColumns($order)
+    {
+        global $db;
+
+        $out = array();
+        $note = '';
+        $sizes = array();
+        // The customer's own address is the billing one, and the delivery one without it.
+        $customer = $order['billing'] !== null ? $order['billing'] : $order['shipping_to'];
+        foreach (array('customers' => $customer, 'delivery' => $order['shipping_to'], 'billing' => $order['billing']) as $prefix => $address) {
+            if ($address === null) {
+                continue;
+            }
+            if (!$sizes) {
+                $columns = $db->Execute("SHOW COLUMNS FROM " . TABLE_ORDERS);
+                while (!$columns->EOF) {
+                    if (preg_match('/char\((\d+)\)/i', (string) $columns->fields['Type'], $size) === 1) {
+                        $sizes[(string) $columns->fields['Field']] = (int) $size[1];
+                    }
+                    $columns->MoveNext();
+                }
+            }
+            $country = $db->Execute(
+                "SELECT countries_id, countries_name, address_format_id FROM " . TABLE_COUNTRIES . "
+                 WHERE countries_iso_code_2 = '" . $address['country'] . "' LIMIT 1"
+            );
+            $text = array(
+                '_company' => $address['company'],
+                '_street_address' => $address['street'],
+                '_suburb' => $address['street2'],
+                '_city' => $address['city'],
+                '_state' => $country->EOF ? $address['region'] : $this->stateName((int) $country->fields['countries_id'], $address['region']),
+                '_postcode' => $address['postcode'],
+                '_country' => $country->EOF ? $address['country'] : (string) $country->fields['countries_name'],
+            );
+            if ($prefix === 'customers') {
+                $text['_telephone'] = $address['phone'];
+            } else {
+                $text['_name'] = $address['name'];
+            }
+            $fits = true;
+            foreach ($text as $column => $value) {
+                $kept = isset($sizes[$prefix . $column]) ? self::cut($value, $sizes[$prefix . $column]) : $value;
+                $fits = $fits && $kept === $value;
+                $out[$prefix . $column] = $kept;
+            }
+            $out[$prefix . '_address_format_id'] = $country->EOF ? 0 : (int) $country->fields['address_format_id'];
+            if (!$fits && $prefix !== 'customers') {
+                $note .= "\n" . ($prefix === 'delivery' ? 'Full delivery address: ' : 'Full billing address: ') . implode(', ', array_filter($text, 'strlen'));
+            }
+        }
+
+        return array($out, $note);
+    }
+
+    /** The store's name for a state code ("California" for "CA"), else the text as sent. */
+    private function stateName($countryId, $region)
+    {
+        global $db;
+
+        if ($region === '') {
+            return '';
+        }
+        $row = $db->Execute($db->bindVars(
+            "SELECT zone_name FROM " . TABLE_ZONES . " WHERE zone_country_id = " . (int) $countryId . " AND zone_code = :code: LIMIT 1",
+            ':code:',
+            $region,
+            'string'
+        ));
+
+        return $row->EOF ? $region : (string) $row->fields['zone_name'];
+    }
+
+    /**
+     * An address of the quote, or null without a street and a country.
+     *
+     * @param array  $data
+     * @param string $key
+     * @param string $buyer the name when the address has none
+     *
+     * @return array|null
+     */
+    private static function address($data, $key, $buyer)
+    {
+        if (!isset($data[$key]) || !is_array($data[$key])) {
+            return null;
+        }
+        $address = array();
+        foreach (array('company', 'street', 'street2', 'city', 'region', 'postcode', 'country', 'phone') as $part) {
+            $address[$part] = self::text($data[$key], $part, 255);
+        }
+        $name = trim(self::text($data[$key], 'firstName', 32) . ' ' . self::text($data[$key], 'lastName', 31));
+        $address['name'] = $name !== '' ? $name : $buyer;
+        $address['country'] = strtoupper($address['country']);
+
+        return $address['street'] === '' || preg_match('/^[A-Z]{2}$/D', $address['country']) !== 1 ? null : $address;
     }
 
     /**

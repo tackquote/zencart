@@ -53,9 +53,10 @@ require 'includes/application_top.php';
 
 // Copied in with the rest of the module. A store that updated only this folder does not have
 // it, and the discovery document then does not offer the route.
-$tackConnectorPricedOrders = is_file(DIR_FS_CATALOG . 'includes/classes/tack_agreed_order.php');
-if ($tackConnectorPricedOrders) {
+$tackConnectorPlacer = null;
+if (is_file(DIR_FS_CATALOG . 'includes/classes/tack_agreed_order.php')) {
     require_once DIR_FS_CATALOG . 'includes/classes/tack_agreed_order.php';
+    $tackConnectorPlacer = new TackAgreedOrder();
 }
 
 /**
@@ -251,7 +252,7 @@ if ($tackConnectorResource === '' ) {
         'connector' => 'tackquote-zencart',
         'version'   => '1.6.0',
         'routes'    => array('GET /products', 'GET /orders', 'GET /orders/{id}', 'POST /orders'),
-        'capabilities' => $tackConnectorPricedOrders ? array(TackAgreedOrder::CAPABILITY) : array(),
+        'capabilities' => $tackConnectorPlacer === null ? array() : $tackConnectorPlacer->capabilities(),
     ));
 }
 
@@ -313,7 +314,7 @@ if ($tackConnectorResource === 'products') {
         'page'     => $page,
         'limit'    => $limit,
         // Here too, so a catalogue sync tells TackQuote without a request of its own.
-        'capabilities' => $tackConnectorPricedOrders ? array(TackAgreedOrder::CAPABILITY) : array(),
+        'capabilities' => $tackConnectorPlacer === null ? array() : $tackConnectorPlacer->capabilities(),
     ));
 }
 
@@ -335,12 +336,11 @@ if ($tackConnectorResource === 'orders') {
     tack_connector_fail(405, 'method_not_allowed', 'GET or POST only.');
 }
 
-if ($tackConnectorResource === 'priced-orders' && $tackConnectorPricedOrders) {
+if ($tackConnectorResource === 'priced-orders' && $tackConnectorPlacer !== null) {
     if ($tackConnectorMethod !== 'POST') {
         tack_connector_fail(405, 'method_not_allowed', 'POST only.');
     }
 
-    $tackConnectorPlacer = new TackAgreedOrder();
     list($tackConnectorStatus, $tackConnectorAnswer) = $tackConnectorPlacer->place(json_decode($tackConnectorRawBody, true), $languageId);
     tack_connector_respond($tackConnectorStatus, $tackConnectorAnswer);
 }

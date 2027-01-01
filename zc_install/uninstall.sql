@@ -4,6 +4,10 @@
 -- BEFORE running this, press Tools > TackQuote > Disconnect (lane n10): this SQL cannot
 -- call TackQuote, so Disconnect is what tells TackQuote the module is going away and
 -- revokes a key that Connect with TackQuote issued.
+--
+-- The table tackquote_order is left: it says which order was placed for which quote, so a
+-- store that installs the module again does not place one twice. Delete it by hand if you
+-- will not use TackQuote again.
 
 DELETE FROM configuration WHERE configuration_key IN (
   'TACK_API_URL', 'TACK_API_KEY', 'TACK_ENABLE_WIDGET', 'TACK_BUTTON_LABEL',

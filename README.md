@@ -453,8 +453,16 @@ options as the size and color grid does (`<option id>:<value id>`), and can be l
   lines, discount, charges, shipping and tax must add up to the total, in the currency's own
   decimals. If not, nothing is written and the answer names the line:
   `{ "error": "…", "code": "line_total_mismatch", "line": 0 }`.
-- **Sent twice, placed once.** The `reference` is kept with the order (`orders.coupon_code`). A
-  second request with it answers `200`, `"replayed": true` and the order already placed.
+- **Sent twice, placed once.** The `reference` and its order are kept in the module's own table
+  `tackquote_order` (with the store's table prefix). The module makes it on first use; if the
+  database user may not create tables, `priced_orders` is not listed. A second request answers
+  `200`, `"replayed": true` and the order already placed, with `"cancelled": true` when the
+  order has a status named Canceled, Refunded, Voided or the like. An order deleted in the store
+  is refused (`order_deleted`), not placed again. `zc_install/uninstall.sql` leaves the table.
+- `billingAddress` and `shippingAddress` (`firstName, lastName, company, street, street2, city,
+  region, postcode, country, phone`, country as its ISO code) are written to the order when the
+  quote has them. What the quote does not have stays blank. A part longer than its column is cut
+  there, and the whole address is in the order's first comment.
 - The discount, other charges, shipping and tax are `orders_total` rows.
 - `roundedLines` lists lines that the Zen Cart admin shows with a rounded unit price. It rounds
   the price before it multiplies. The order total is the agreed one.
