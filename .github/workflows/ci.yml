@@ -42,6 +42,8 @@ jobs:
           php tests/ButtonAssetsTest.php
           php tests/RegistrationFormTest.php
           php tests/OptionGridTest.php
+          php tests/AgreedOrderTest.php
+          php tests/OrderFeedTest.php
           node tests/option-grid-browser.test.js
 
       - name: Build release artifact(s)

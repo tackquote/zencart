@@ -28,12 +28,17 @@ if (!defined('TACK_QUOTE_STANDALONE_TEST') && !defined('IS_ADMIN_FLAG')) {
     exit('Direct access not allowed.');
 }
 
+require_once __DIR__ . '/tack_chosen_options.php';
+
 class TackOptionGrid
 {
     const CAPABILITY = 'option_grid';
 
     /** Listed instead of CAPABILITY when only the API key is in the way: it lacks `storefront:read`. */
     const CAPABILITY_NEEDS_KEY = 'option_grid_needs_key';
+
+    /** A quote line may name its product and options (see quoteLines()). */
+    const CAPABILITY_STORE_IDS = 'store_line_ids';
 
     /** The route's own bounds. */
     const MIN_VARIANTS = 2;
@@ -67,6 +72,9 @@ class TackOptionGrid
 
     /** @var string what the kept answers belong to: another address or key has others */
     protected $account;
+
+    /** @var string|null what this request kept: the constant still has what was kept before it */
+    protected $written = null;
 
     /**
      * @param TackApiClient $client
@@ -116,16 +124,18 @@ class TackOptionGrid
     /**
      * @param bool $again
      *
-     * @return array supported, needs_key: both true or false
+     * @return array supported, needs_key, store_ids: each true or false
      */
     private function support($again)
     {
-        $kept = defined('TACK_GRID_SUPPORT') ? json_decode((string) TACK_GRID_SUPPORT, true) : null;
-        if (!$again && is_array($kept) && isset($kept['account'], $kept['until'], $kept['supported'])
+        $kept = $this->kept();
+        // `store_ids` is not in what 1.6.1 kept: ask again, not an hour after the update.
+        if (!$again && is_array($kept) && isset($kept['account'], $kept['until'], $kept['supported'], $kept['store_ids'])
             && $kept['account'] === $this->account && (int) $kept['until'] > time()) {
             return array(
                 'supported' => $kept['supported'] === true,
                 'needs_key' => isset($kept['needs_key']) && $kept['needs_key'] === true,
+                'store_ids' => $kept['store_ids'] === true,
             );
         }
         $capabilities = $this->client->capabilities();
@@ -135,13 +145,31 @@ class TackOptionGrid
         $support = array(
             'supported' => $supported,
             'needs_key' => !$supported && is_array($capabilities) && in_array(self::CAPABILITY_NEEDS_KEY, $capabilities, true),
+            'store_ids' => is_array($capabilities)
+                ? in_array(self::CAPABILITY_STORE_IDS, $capabilities, true)
+                : isset($kept['account'], $kept['store_ids']) && $kept['account'] === $this->account && $kept['store_ids'] === true,
         );
-        tack_quote_config_write('TACK_GRID_SUPPORT', (string) json_encode($support + array(
+        $this->keep($support + array(
             'account' => $this->account,
             'until' => time() + (is_array($capabilities) && $supported ? self::TTL_SUPPORTED : self::TTL_UNSUPPORTED),
-        )));
+        ));
 
         return $support;
+    }
+
+    /** @return array|null what support() kept last */
+    protected function kept()
+    {
+        $kept = $this->written !== null ? $this->written : (defined('TACK_GRID_SUPPORT') ? (string) TACK_GRID_SUPPORT : '');
+
+        return json_decode($kept, true);
+    }
+
+    /** @param array $support */
+    private function keep($support)
+    {
+        $this->written = (string) json_encode($support);
+        tack_quote_config_write('TACK_GRID_SUPPORT', $this->written);
     }
 
     /**
@@ -422,7 +450,9 @@ class TackOptionGrid
      * in the store's default currency (as the single product request sends).
      *
      * No `externalProductId`: TackQuote would take the line for the product itself and
-     * write this line's name and price over the synced one.
+     * write this line's name and price over the synced one. `storeProductId` and
+     * `storeOption` name it for the order of the quote, and only when TackQuote lists the
+     * capability: an older one refuses a field it does not know, and the request with it.
      *
      * @param array $product
      * @param array $lines combination id => units
@@ -436,6 +466,7 @@ class TackOptionGrid
             return null;
         }
         $prices = $this->pricesOf($product, $lines, $options['combinations'], array());
+        $support = $this->support(false);
         $out = array();
         foreach ($lines as $id => $quantity) {
             $out[] = array(
@@ -443,10 +474,193 @@ class TackOptionGrid
                 'name' => self::plain($product['products_name'] . ' (' . $options['combinations'][$id]['name'] . ')', 500),
                 'quantity' => $quantity,
                 'unitPrice' => round($prices[$id], 4),
-            );
+            ) + ($support['store_ids']
+                ? array('storeProductId' => (string) (int) $product['products_id'], 'storeOption' => (string) $id)
+                : array());
         }
 
         return $out;
+    }
+
+    /**
+     * The lines of the options chosen on the product page, for the product's own button: the
+     * price the cart would charge for them at this quantity, and the options in the name, as
+     * quoteLines() writes them. A one-time charge is no part of a unit's price, so it is a
+     * line of its own.
+     *
+     * Every kind of option can be quoted here. Of a file only its name is sent.
+     *
+     * @param array $product
+     * @param mixed $posted  the product form's `id` fields, as Zen Cart's own cart takes them
+     * @param int   $quantity
+     * @param string $onceWords what a one-time charge is called
+     *
+     * @return array|string|null null when there is nothing to choose or nothing was chosen, or
+     *                           the names of the options that still need an answer
+     */
+    public function chosenLines($product, $posted, $quantity, $onceWords = 'One-time charge')
+    {
+        $posted = is_array($posted) ? $posted : array();
+        $prefix = defined('TEXT_PREFIX') ? TEXT_PREFIX : 'txt_';
+        $words = array();
+        $missing = array();
+        $single = true;
+        $choice = TackChosenOptions::NOTHING;
+        $contents = array('qty' => (float) $quantity, 'attributes' => array());
+        foreach ($this->optionRows($product) as $option) {
+            $id = (int) $option['products_options_id'];
+            $type = (int) $option['products_options_type'];
+            $name = self::plain($option['products_options_name'], 255);
+            if ($type === (int) PRODUCTS_OPTIONS_TYPE_READONLY) {
+                continue;
+            }
+            $rows = $this->valueRows($product, $id);
+            if ($type === (int) PRODUCTS_OPTIONS_TYPE_TEXT || $type === (int) PRODUCTS_OPTIONS_TYPE_FILE) {
+                $text = isset($posted[$prefix . $id]) && is_scalar($posted[$prefix . $id]) ? trim((string) $posted[$prefix . $id]) : '';
+                if ($text !== '') {
+                    $single = false;
+                    $contents['attributes'][$id] = (int) $rows->fields['options_values_id'];
+                    $contents['attributes_values'][$id] = $text;
+                    $choice[$type === (int) PRODUCTS_OPTIONS_TYPE_FILE ? 'files' : 'texts'][$id] = $text;
+                    $words[] = $name . ': ' . self::cut($text, 200);
+                } elseif ((int) $rows->fields['attributes_required'] === 1) {
+                    $missing[] = $name;
+                }
+                continue;
+            }
+            $many = $type === (int) PRODUCTS_OPTIONS_TYPE_CHECKBOX;
+            $chosen = isset($posted[$id]) ? $posted[$id] : array();
+            if (is_array($chosen) !== $many && $chosen !== array()) {
+                $chosen = $many ? array($chosen) : array();
+            }
+            $chosen = array_map('intval', array_filter((array) $chosen, 'is_scalar'));
+            $known = array();
+            foreach ($rows as $row) {
+                // "Please choose" is a value too, one the store does not let be ordered.
+                if ((int) $row['attributes_display_only'] !== 1 && in_array((int) $row['options_values_id'], $chosen, true)) {
+                    $known[(int) $row['options_values_id']] = self::plain($row['products_options_values_name'], 255);
+                }
+            }
+            if (count($known) !== count(array_unique($chosen)) || (!$many && !$known)) {
+                $missing[] = $name;
+                continue;
+            }
+            $single = $single && !($many && $known);
+            if ($known) {
+                $choice['values'][$id] = array_keys($known);
+            }
+            foreach ($known as $valueId => $text) {
+                $contents['attributes'][$many ? $id . '_chk' . $valueId : $id] = $valueId;
+                $words[] = $name . ': ' . $text;
+            }
+        }
+        if ($missing) {
+            return implode(', ', $missing);
+        }
+        if (!$words) {
+            return null;
+        }
+        $row = $this->pricedRows(array(zen_get_uprid((int) $product['products_id'], $contents['attributes']) => $contents));
+        $name = self::plain($product['products_name'], 255) . ' (' . implode(', ', $words) . ')';
+        $lines = array(array(
+            'sku' => self::plain($product['products_model'], 128),
+            'name' => self::cut($name, 500),
+            'quantity' => $quantity,
+            'unitPrice' => round((float) $row[0]['final_price'], 4),
+        ) + $this->storeIds($product, $single ? self::idOf($contents['attributes']) : '', $choice));
+        $once = isset($row[0]['onetime_charges']) ? round((float) $row[0]['onetime_charges'], 4) : 0;
+        if ($once > 0) {
+            $lines[] = array(
+                'name' => self::cut($onceWords . ': ' . $name, 500),
+                'quantity' => 1,
+                'unitPrice' => $once,
+            );
+        }
+
+        return $lines;
+    }
+
+    /**
+     * The product and the chosen options as this store's own ids, for the order of the quote.
+     * Select and radio choices are named themselves; any other choice, and none, is kept in
+     * the store and named by its row.
+     *
+     * @param array  $product
+     * @param string $option  a combination id, or '' for another choice
+     * @param array  $choice  as TackChosenOptions keeps it
+     *
+     * @return array
+     */
+    private function storeIds($product, $option, $choice)
+    {
+        $support = $this->support(false);
+        if (!$support['store_ids']) {
+            return array();
+        }
+        $productId = (int) $product['products_id'];
+        if (preg_match(self::ID, $option) !== 1) {
+            $keeper = $this->keeper();
+            $option = $keeper->keep($productId, $choice);
+        }
+
+        return array('storeProductId' => (string) $productId) + ($option !== '' ? array('storeOption' => $option) : array());
+    }
+
+    /** @return TackChosenOptions */
+    protected function keeper()
+    {
+        return new TackChosenOptions();
+    }
+
+    /**
+     * For the line of the product itself: that it has options and none was chosen. Without this
+     * its order would ask the seller. Nothing for a product without options.
+     *
+     * @param array $product
+     *
+     * @return array
+     */
+    public function nothingChosen($product)
+    {
+        foreach ($this->optionRows($product) as $option) {
+            if ((int) $option['products_options_type'] !== (int) PRODUCTS_OPTIONS_TYPE_READONLY) {
+                return $this->storeIds($product, '', TackChosenOptions::NOTHING);
+            }
+        }
+
+        return array();
+    }
+
+    /**
+     * Send a quote request with quoteLines(). A TackQuote that no longer takes the store ids (an
+     * older release put back within the hour support() is kept) answers 400 for the whole request
+     * and names them: nothing was created, so it is sent once more without them, and they stay out
+     * until the next ping. A 400 about anything else is the shopper's to fix, and changes nothing.
+     *
+     * @param TackApiClient $client
+     * @param array         $payload
+     *
+     * @return array|string as TackApiClient::createQuoteRequest()
+     */
+    public function sendQuote($client, $payload)
+    {
+        $result = $client->createQuoteRequest($payload);
+        $known = array();
+        foreach ($payload['lineItems'] as $line) {
+            unset($line['storeProductId'], $line['storeOption']);
+            $known[] = $line;
+        }
+        $status = is_array($client->lastFailure) ? (int) $client->lastFailure['status'] : 0;
+        if (!is_string($result) || $status !== 400 || $known === $payload['lineItems']
+            || preg_match('/\bstore(?:ProductId|Option)\b/', $result) !== 1) {
+            return $result;
+        }
+        $kept = $this->kept();
+        if (is_array($kept)) {
+            $this->keep(array('store_ids' => false) + $kept);
+        }
+
+        return $client->createQuoteRequest(array('lineItems' => $known) + $payload);
     }
 
     /**
@@ -617,21 +831,11 @@ class TackOptionGrid
      */
     protected function optionsOf($product)
     {
-        global $db;
         $units = (float) $product['products_quantity_order_units'];
         if ($units !== floor($units)) {
             return null;
         }
-        $rows = $db->Execute(
-            "SELECT DISTINCT popt.products_options_id, popt.products_options_name, popt.products_options_sort_order, popt.products_options_type
-             FROM " . TABLE_PRODUCTS_OPTIONS . " popt
-             LEFT JOIN " . TABLE_PRODUCTS_ATTRIBUTES . " patrib ON (patrib.options_id = popt.products_options_id)
-             WHERE patrib.products_id = " . (int) $product['products_id'] . "
-             AND popt.language_id = " . (int) $_SESSION['languages_id'] .
-            (PRODUCTS_OPTIONS_SORT_ORDER == '0'
-                ? " ORDER BY LPAD(popt.products_options_sort_order,11,'0'), popt.products_options_name"
-                : " ORDER BY popt.products_options_name")
-        );
+        $rows = $this->optionRows($product);
         $axes = array();
         foreach ($rows as $row) {
             if (!in_array((int) $row['products_options_type'], array((int) PRODUCTS_OPTIONS_TYPE_SELECT, (int) PRODUCTS_OPTIONS_TYPE_RADIO), true)) {
@@ -643,16 +847,7 @@ class TackOptionGrid
         $qtyPrices = false;
         $count = 1;
         foreach ($axes as $i => $axis) {
-            $rows = $db->Execute(
-                "SELECT pov.products_options_values_id, pov.products_options_values_name, pa.*
-                 FROM " . TABLE_PRODUCTS_ATTRIBUTES . " pa
-                 LEFT JOIN " . TABLE_PRODUCTS_OPTIONS_VALUES . " pov ON (pa.options_values_id = pov.products_options_values_id AND pov.language_id = " . (int) $_SESSION['languages_id'] . ")
-                 WHERE pa.products_id = " . (int) $product['products_id'] . "
-                 AND pa.options_id = " . (int) $axis['id'] .
-                (PRODUCTS_OPTIONS_SORT_BY_PRICE == '1'
-                    ? " ORDER BY LPAD(pa.products_options_sort_order,11,'0'), pov.products_options_values_name"
-                    : " ORDER BY LPAD(pa.products_options_sort_order,11,'0'), pa.options_values_price")
-            );
+            $rows = $this->valueRows($product, $axis['id']);
             foreach ($rows as $row) {
                 if ((int) $row['attributes_display_only'] === 1) {
                     continue; // "Please choose": the store does not let it be ordered.
@@ -713,6 +908,40 @@ class TackOptionGrid
         }
 
         return array('options' => $sent, 'variants' => $variants, 'combinations' => $combinations, 'qtyPrices' => $qtyPrices);
+    }
+
+    /** The product's options, in the order of the product page. */
+    protected function optionRows($product)
+    {
+        global $db;
+
+        return $db->Execute(
+            "SELECT DISTINCT popt.products_options_id, popt.products_options_name, popt.products_options_sort_order, popt.products_options_type
+             FROM " . TABLE_PRODUCTS_OPTIONS . " popt
+             LEFT JOIN " . TABLE_PRODUCTS_ATTRIBUTES . " patrib ON (patrib.options_id = popt.products_options_id)
+             WHERE patrib.products_id = " . (int) $product['products_id'] . "
+             AND popt.language_id = " . (int) $_SESSION['languages_id'] .
+            (PRODUCTS_OPTIONS_SORT_ORDER == '0'
+                ? " ORDER BY LPAD(popt.products_options_sort_order,11,'0'), popt.products_options_name"
+                : " ORDER BY popt.products_options_name")
+        );
+    }
+
+    /** The values of one option, in the order of the product page. */
+    protected function valueRows($product, $optionId)
+    {
+        global $db;
+
+        return $db->Execute(
+            "SELECT pov.products_options_values_id, pov.products_options_values_name, pa.*
+             FROM " . TABLE_PRODUCTS_ATTRIBUTES . " pa
+             LEFT JOIN " . TABLE_PRODUCTS_OPTIONS_VALUES . " pov ON (pa.options_values_id = pov.products_options_values_id AND pov.language_id = " . (int) $_SESSION['languages_id'] . ")
+             WHERE pa.products_id = " . (int) $product['products_id'] . "
+             AND pa.options_id = " . (int) $optionId .
+            (PRODUCTS_OPTIONS_SORT_BY_PRICE == '1'
+                ? " ORDER BY LPAD(pa.products_options_sort_order,11,'0'), pov.products_options_values_name"
+                : " ORDER BY LPAD(pa.products_options_sort_order,11,'0'), pa.options_values_price")
+        );
     }
 
     /** @param array $option option id => value id */
@@ -1142,8 +1371,11 @@ class TackOptionGrid
     /** At most `$max` characters of plain text. Zen Cart prints names as HTML. */
     protected static function plain($text, $max)
     {
-        $text = trim(html_entity_decode(strip_tags((string) $text), ENT_QUOTES, 'UTF-8'));
+        return self::cut(trim(html_entity_decode(strip_tags((string) $text), ENT_QUOTES, 'UTF-8')), $max);
+    }
 
+    protected static function cut($text, $max)
+    {
         return function_exists('mb_substr') ? mb_substr($text, 0, $max, 'UTF-8') : substr($text, 0, $max);
     }
 

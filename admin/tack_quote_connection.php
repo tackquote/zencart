@@ -229,7 +229,11 @@ if ($tackQuoteAction === 'forms' && isset($_SERVER['REQUEST_METHOD']) && $_SERVE
             foreach (array(TackGeneralForms::CONFIG_FORMS => $tackQuoteRefresh['save'], TackGeneralForms::CONFIG_FORMS_UNTIL => (string) (time() + TackGeneralForms::TTL)) as $tackQuoteCfgKey => $tackQuoteCfgValue) {
                 $tackQuoteRow = $db->Execute(
                     "SELECT configuration_id FROM " . TABLE_CONFIGURATION
-                    . " WHERE configuration_key = '" . zen_db_input($tackQuoteCfgKey) . "' LIMIT 1"
+                    . " WHERE configuration_key = '" . zen_db_input($tackQuoteCfgKey) . "' LIMIT 1",
+                    false,
+                    false,
+                    0,
+                    true
                 );
                 if ($tackQuoteRow->EOF) {
                     // Hidden group 6 (core's group for module internals): not an editable setting.

@@ -56,6 +56,11 @@ if (!$productId) {
     tack_json_error('No product to quote.', 400);
 }
 
+// Before anything is read or kept for this request.
+if (function_exists('tack_quote_within_limit') && !tack_quote_within_limit()) {
+    tack_json_error(defined('TACK_QUOTE_TEXT_THROTTLED') ? TACK_QUOTE_TEXT_THROTTLED : 'You have sent many quote requests in a short time. What you filled in is still here. Please wait a few minutes and send it again.', 429);
+}
+
 // Load the product being quoted using Zen Cart's own products table + query
 // pattern (TABLE_PRODUCTS / TABLE_PRODUCTS_DESCRIPTION constants and the
 // bootstrapped $db object are both provided by application_top.php).
@@ -86,6 +91,26 @@ if (isset($_POST['lines'])) {
     }
 }
 
+// The product's own button: the options the shopper chose. Zen Cart's product price and name
+// are those of the product without them.
+if ($gridItems === null) {
+    $chooser = function_exists('tack_quote_option_grid_service') ? tack_quote_option_grid_service() : null;
+    $chooserProduct = $chooser !== null ? $chooser->product($productId) : null;
+    $chosenItems = $chooserProduct !== null ? $chooser->chosenLines(
+        $chooserProduct,
+        isset($_POST['id']) ? $_POST['id'] : array(),
+        $quantity,
+        defined('TACK_QUOTE_TEXT_ONE_TIME') ? TACK_QUOTE_TEXT_ONE_TIME : 'One-time charge'
+    ) : null;
+    if (is_string($chosenItems)) {
+        // Nothing was kept or sent: does not count.
+        if (!empty($_SESSION['tack_quote_sent'])) {
+            array_pop($_SESSION['tack_quote_sent']);
+        }
+        tack_json_error(sprintf(defined('TACK_QUOTE_TEXT_CHOOSE') ? TACK_QUOTE_TEXT_CHOOSE : 'Choose or fill in on the product page first: %s.', $chosenItems), 422);
+    }
+}
+
 $apiUrl = defined('TACK_API_URL') ? TACK_API_URL : '';
 $apiKey = defined('TACK_API_KEY') ? TACK_API_KEY : '';
 
@@ -102,15 +127,15 @@ $payload = array(
     'buyerEmail' => $email,
     'note' => $note,
     'source' => 'zencart',
-    'lineItems' => $gridItems !== null ? $gridItems : array(
+    'lineItems' => $gridItems !== null ? $gridItems : (!empty($chosenItems) ? $chosenItems : array(
         array(
             'sku' => $productQuery->fields['products_model'],
             'name' => $productQuery->fields['products_name'],
             'quantity' => $quantity,
             'unitPrice' => (float) $productQuery->fields['products_price'],
             'externalProductId' => (string) $productId,
-        ),
-    ),
+        ) + ($chooserProduct !== null ? $chooser->nothingChosen($chooserProduct) : array()),
+    )),
 );
 
 // products_price is stored in the store's DEFAULT currency, not the session currency, so
@@ -142,7 +167,8 @@ if (function_exists('tack_quote_registration_policy')) {
     }
 }
 
-$result = $client->createQuoteRequest($payload);
+$tackGrid = $gridItems !== null ? $grid : $chooser;
+$result = $tackGrid !== null ? $tackGrid->sendQuote($client, $payload) : $client->createQuoteRequest($payload);
 
 if (is_string($result)) {
     // Lane n10 G4: TackQuote's own message only for 400/422, where it names the field to

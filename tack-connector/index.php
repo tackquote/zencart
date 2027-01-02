@@ -8,6 +8,7 @@
  *   GET  /tack-connector/orders?page=&limit=   order history, paged
  *   GET  /tack-connector/orders/{id}           one order
  *   POST /tack-connector/orders                place a quote-accepted order
+ *   POST /tack-connector/priced-orders         the same with every agreed amount
  *
  * This is the store side of the contract that
  * `apps/api/src/modules/integrations/zencart/zencart.service.ts` has always
@@ -50,6 +51,31 @@ $tackConnectorAuthHeader = tack_connector_auth_header();
 chdir(dirname(__DIR__));
 require 'includes/application_top.php';
 
+// Every answer is JSON. Zen Cart ends a request on a database error with a sentence of HTML and
+// HTTP 200, and a store that shows PHP errors prints the server's paths.
+$tackConnectorAnswered = false;
+$tackConnectorBuffers = ob_get_level();
+ob_start();
+register_shutdown_function(function () {
+    global $tackConnectorAnswered;
+    if (!$tackConnectorAnswered) {
+        tack_connector_fail(
+            500,
+            'internal_error',
+            'Zen Cart stopped while it worked on this request. The reason is in its logs folder.'
+        );
+    }
+});
+
+// Copied in with the rest of the module. A store that updated only this folder does not have
+// it, and the discovery document then does not offer the route.
+$tackConnectorPlacer = null;
+if (is_file(DIR_FS_CATALOG . 'includes/classes/tack_agreed_order.php')
+    && is_file(DIR_FS_CATALOG . 'includes/classes/tack_chosen_options.php')) {
+    require_once DIR_FS_CATALOG . 'includes/classes/tack_agreed_order.php';
+    $tackConnectorPlacer = new TackAgreedOrder();
+}
+
 /**
  * Read the Authorization header.
  *
@@ -86,6 +112,12 @@ function tack_connector_auth_header()
  */
 function tack_connector_respond($status, $payload)
 {
+    global $tackConnectorAnswered, $tackConnectorBuffers;
+
+    $tackConnectorAnswered = true;
+    while (ob_get_level() > $tackConnectorBuffers) {
+        ob_end_clean();
+    }
     http_response_code($status);
     header('Content-Type: application/json');
     // Authenticated, per-store data — never cacheable by an intermediary.
@@ -139,7 +171,7 @@ function tack_connector_language_id()
  *
  * @param string $code
  *
- * @return array|null {code, value}
+ * @return array|null {code, value, decimals}
  */
 function tack_connector_currency($code)
 {
@@ -155,7 +187,7 @@ function tack_connector_currency($code)
         return null;
     }
 
-    $sql = "SELECT code, value FROM " . TABLE_CURRENCIES . " WHERE code = :code: LIMIT 1";
+    $sql = "SELECT code, value, decimal_places FROM " . TABLE_CURRENCIES . " WHERE code = :code: LIMIT 1";
     $sql = $db->bindVars($sql, ':code:', $code, 'string');
     $result = $db->Execute($sql);
 
@@ -166,6 +198,7 @@ function tack_connector_currency($code)
     return array(
         'code'  => (string) $result->fields['code'],
         'value' => (float) $result->fields['value'] > 0 ? (float) $result->fields['value'] : 1.0,
+        'decimals' => max(0, min(4, (int) $result->fields['decimal_places'])),
     );
 }
 
@@ -240,8 +273,9 @@ if ($tackConnectorResource === '' ) {
     // any store data — the caller is already authenticated at this point.
     tack_connector_respond(200, array(
         'connector' => 'tackquote-zencart',
-        'version'   => '1.6.1',
+        'version'   => '1.7.0',
         'routes'    => array('GET /products', 'GET /orders', 'GET /orders/{id}', 'POST /orders'),
+        'capabilities' => $tackConnectorPlacer === null ? array() : $tackConnectorPlacer->capabilities(),
     ));
 }
 
@@ -302,6 +336,8 @@ if ($tackConnectorResource === 'products') {
         'products' => $products,
         'page'     => $page,
         'limit'    => $limit,
+        // Here too, so a catalogue sync tells TackQuote without a request of its own.
+        'capabilities' => $tackConnectorPlacer === null ? array() : $tackConnectorPlacer->capabilities(),
     ));
 }
 
@@ -323,7 +359,42 @@ if ($tackConnectorResource === 'orders') {
     tack_connector_fail(405, 'method_not_allowed', 'GET or POST only.');
 }
 
+if ($tackConnectorResource === 'priced-orders' && $tackConnectorPlacer !== null) {
+    if ($tackConnectorMethod !== 'POST') {
+        tack_connector_fail(405, 'method_not_allowed', 'POST only.');
+    }
+
+    list($tackConnectorStatus, $tackConnectorAnswer) = $tackConnectorPlacer->place(json_decode($tackConnectorRawBody, true), $languageId);
+    tack_connector_respond($tackConnectorStatus, $tackConnectorAnswer);
+}
+
 tack_connector_fail(404, 'unknown_route', 'No such connector route: ' . $tackConnectorPath);
+
+/**
+ * The statuses the seller chose as "paid" that the store still has; none when nothing is chosen.
+ *
+ * @return int[]
+ */
+function tack_connector_paid_statuses()
+{
+    global $db;
+
+    $chosen = defined('TACK_PAID_ORDER_STATUSES')
+        ? array_filter(array_map('intval', preg_split('/[^0-9]+/', (string) TACK_PAID_ORDER_STATUSES, -1, PREG_SPLIT_NO_EMPTY)))
+        : array();
+    $ids = array();
+
+    if ($chosen) {
+        $result = $db->Execute("SELECT DISTINCT orders_status_id FROM " . TABLE_ORDERS_STATUS
+            . " WHERE orders_status_id IN (" . implode(',', $chosen) . ")");
+        while (!$result->EOF) {
+            $ids[] = (int) $result->fields['orders_status_id'];
+            $result->MoveNext();
+        }
+    }
+
+    return $ids;
+}
 
 /**
  * GET /orders[/{id}]
@@ -370,6 +441,7 @@ function tack_connector_orders_get($orderId, $languageId)
 
     $result = $db->Execute($sql);
 
+    $paidStatuses = tack_connector_paid_statuses();
     $orders = array();
     $rates = array();
     $ids = array();
@@ -394,10 +466,18 @@ function tack_connector_orders_get($orderId, $languageId)
             'status'      => (string) $result->fields['orders_status_name'],
             'total'       => number_format((float) $result->fields['order_total'] * $rate, 4, '.', ''),
             'currency'    => (string) $result->fields['currency'],
+            // The rate as stored. Without a usable one the amounts above are still in the store's
+            // own currency (1.0 is used), and TackQuote has to be able to see that.
+            'base_currency'  => defined('DEFAULT_CURRENCY') ? (string) DEFAULT_CURRENCY : '',
+            'currency_value' => isset($result->fields['currency_value']) ? (string) $result->fields['currency_value'] : null,
             'orderedAt'   => tack_connector_iso8601($result->fields['date_purchased']),
             'note'        => '',
             'lineItems'   => array(),
         );
+        // Left out while the seller has chosen no status: TackQuote then goes by the name.
+        if ($paidStatuses) {
+            $orders[$id]['paid'] = in_array((int) $result->fields['orders_status'], $paidStatuses, true);
+        }
 
         $result->MoveNext();
     }
@@ -538,10 +618,13 @@ function tack_connector_orders_post($rawBody, $languageId)
             tack_connector_fail(400, 'invalid_line', 'A negative price is not accepted for product ' . $productId . '.');
         }
 
-        if (isset($requested[$productId])) {
-            $requested[$productId]['quantity'] += $quantity;
+        // One product can be agreed at two prices, and each keeps its own.
+        $key = $productId . '@' . $price;
+
+        if (isset($requested[$key])) {
+            $requested[$key]['quantity'] += $quantity;
         } else {
-            $requested[$productId] = array('quantity' => $quantity, 'price' => $price);
+            $requested[$key] = array('productId' => $productId, 'quantity' => $quantity, 'price' => $price);
         }
     }
 
@@ -549,7 +632,8 @@ function tack_connector_orders_post($rawBody, $languageId)
         tack_connector_fail(400, 'no_line_items', 'At least one line item is required.');
     }
 
-    $idList = implode(',', array_map('intval', array_keys($requested)));
+    $requestedIds = array_unique(array_map('intval', array_column($requested, 'productId')));
+    $idList = implode(',', $requestedIds);
 
     $catalogResult = $db->Execute(
         "SELECT p.products_id, p.products_model, p.products_price, p.products_status,
@@ -567,7 +651,7 @@ function tack_connector_orders_post($rawBody, $languageId)
         $catalogResult->MoveNext();
     }
 
-    $missing = array_values(array_diff(array_keys($requested), array_keys($catalog)));
+    $missing = array_values(array_diff($requestedIds, array_keys($catalog)));
 
     if ($missing) {
         // Refuse the whole order rather than placing a partial one — a silently
@@ -623,10 +707,12 @@ function tack_connector_orders_post($rawBody, $languageId)
     $subTotal = 0.0;
     $lines = array();
 
-    foreach ($requested as $productId => $line) {
+    foreach ($requested as $line) {
+        $productId = $line['productId'];
         $row = $catalog[$productId];
         $catalogPrice = (float) $row['products_price'];
-        $finalPrice = $line['price'] !== null ? (float) $line['price'] : $catalogPrice;
+        // The request's price is in the order's currency; the catalog's is in the store's.
+        $finalPrice = $line['price'] !== null ? round((float) $line['price'] / $currency['value'], 4) : $catalogPrice;
         $subTotal += $finalPrice * (float) $line['quantity'];
 
         $lines[] = array(
@@ -697,7 +783,7 @@ function tack_connector_orders_post($rawBody, $languageId)
     // Zen Cart renders an order's money lines from orders_total, not from
     // orders.order_total, so an order without these rows shows a blank total in
     // admin. ot_subtotal / ot_total are core's own class names.
-    $formatted = number_format($subTotal * $currency['value'], 2, '.', ',') . ' ' . $currency['code'];
+    $formatted = number_format($subTotal * $currency['value'], $currency['decimals'], '.', ',') . ' ' . $currency['code'];
 
     foreach (array(
         array('title' => 'Sub-Total:', 'class' => 'ot_subtotal', 'sort_order' => 1),

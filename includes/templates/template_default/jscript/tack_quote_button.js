@@ -24,11 +24,32 @@
     var aboutGrid = false;
     var linesEl = document.getElementById('tackQuoteLines');
     var quantityEl = document.getElementById('tackQuoteQuantity');
+    var ownQuantity = false;
+    if (quantityEl) {
+      quantityEl.addEventListener('input', function () {
+        ownQuantity = true;
+      });
+    }
+
+    /** One message at a time: the one before it leaves the page, not only the eye. */
+    function say(el, text) {
+      [errorEl, successEl].forEach(function (one) {
+        if (!one) return;
+        one.textContent = one === el ? text : '';
+        one.style.display = one === el ? 'block' : 'none';
+      });
+    }
 
     function showForm(withGrid) {
       aboutGrid = withGrid && gridLines.length > 0;
       if (quantityEl && quantityEl.parentElement) {
         quantityEl.parentElement.style.display = aboutGrid ? 'none' : '';
+      }
+      // As many as the shopper set beside "Add to Cart", until they change it in this form.
+      if (quantityEl && !ownQuantity) {
+        var box = document.querySelectorAll('[name="cart_quantity"]')[0];
+        var wanted = box ? parseInt(box.value, 10) : 0;
+        if (wanted > 0) quantityEl.value = String(wanted);
       }
       if (linesEl) {
         linesEl.style.display = aboutGrid ? '' : 'none';
@@ -52,8 +73,7 @@
         });
       }
       if (submitBtn) submitBtn.disabled = false;
-      if (errorEl) errorEl.style.display = 'none';
-      if (successEl) successEl.style.display = 'none';
+      say(null);
       modal.style.display = 'flex';
     }
 
@@ -96,8 +116,7 @@
         var ajaxUrl = openBtn.getAttribute('data-ajax-url');
         var productId = openBtn.getAttribute('data-product-id');
 
-        errorEl.style.display = 'none';
-        successEl.style.display = 'none';
+        say(null);
         submitBtn.disabled = true;
 
         var body = new URLSearchParams();
@@ -115,6 +134,13 @@
               })
             )
           );
+        } else {
+          // The options chosen in the store's own product form: id[3], id[3][21], id[txt_4].
+          Array.prototype.forEach.call(document.querySelectorAll('[name^="id["]'), function (option) {
+            if (option.disabled || ((option.type === 'radio' || option.type === 'checkbox') && !option.checked)) return;
+            // A file is not sent, only its name.
+            body.set(option.name, option.type === 'file' ? (option.files[0] ? option.files[0].name : '') : option.value);
+          });
         }
         // Lane n10 G3: the seller's own questions, if the form shows any. The server reads
         // only the keys the seller's policy names.
@@ -140,10 +166,11 @@
           .then(function (result) {
             submitBtn.disabled = false;
             if (!result.ok || !result.data.success) {
-              errorEl.textContent =
+              say(
+                errorEl,
                 (result.data && result.data.message) ||
-                'Could not create the quote. Please try again.';
-              errorEl.style.display = 'block';
+                  'Could not create the quote. Please try again.'
+              );
               return;
             }
             if (sentLines) {
@@ -151,13 +178,11 @@
               gridLines = [];
               submitBtn.disabled = true;
             }
-            successEl.textContent = 'Quote request sent. Check your email for a link to the quote.';
-            successEl.style.display = 'block';
+            say(successEl, 'Quote request sent. Check your email for a link to the quote.');
           })
           .catch(function () {
             submitBtn.disabled = false;
-            errorEl.textContent = 'Could not reach TackQuote. Please try again.';
-            errorEl.style.display = 'block';
+            say(errorEl, 'Could not reach TackQuote. Please try again.');
           });
       });
     }

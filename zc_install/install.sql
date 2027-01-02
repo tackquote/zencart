@@ -115,6 +115,21 @@ WHERE cg.configuration_group_title = 'TackQuote'
     SELECT 1 FROM configuration c WHERE c.configuration_key = 'TACK_GRID_VISITOR_PRICES'
   );
 
+-- Which statuses mean that the money has arrived. Drawn by
+-- admin/includes/functions/extra_functions/tack_quote_order_statuses.php.
+INSERT INTO configuration
+  (configuration_title, configuration_key, configuration_value, configuration_description,
+   configuration_group_id, sort_order, date_added, use_function, set_function)
+SELECT
+  'Order statuses that mean the order is paid', 'TACK_PAID_ORDER_STATUSES', '',
+  'TackQuote marks a quote paid when its order reaches one of these statuses. Choose only statuses you use after the money has arrived, and the ones an order moves on to from there. Leave empty and TackQuote goes by the name of the status: Complete or Paid.',
+  cg.configuration_group_id, 9, now(), 'tack_quote_cfg_order_status_names', 'tack_quote_cfg_order_statuses('
+FROM configuration_group cg
+WHERE cg.configuration_group_title = 'TackQuote'
+  AND NOT EXISTS (
+    SELECT 1 FROM configuration c WHERE c.configuration_key = 'TACK_PAID_ORDER_STATUSES'
+  );
+
 -- Admin menu entries (Zen Cart 1.5.0+ builds the admin menu ONLY from `admin_pages`;
 -- zen_get_admin_pages() lists a row when its main_page and language_key constants
 -- are defined). Both are guarded by NOT EXISTS on the page key, so this is safe to re-run.
