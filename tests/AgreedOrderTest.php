@@ -163,9 +163,10 @@ class FakeDb
             }
             $this->tables[$m[1]][++$this->last] = array_combine(explode(', ', $m[2]), $values);
             if (isset($this->tables[$m[1]][$this->last]['date_purchased'])) {
-                // Later than the reference was kept first.
+                // Later than the reference was kept first, and before it is kept again.
                 $this->now += 2;
                 $this->tables[$m[1]][$this->last]['date_purchased'] = $this->now;
+                $this->now += 2;
             }
             if ($this->diesAfter !== '' && $m[1] === $this->diesAfter) {
                 throw new RuntimeException('the process stopped');
