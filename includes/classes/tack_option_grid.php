@@ -462,6 +462,37 @@ class TackOptionGrid
     }
 
     /**
+     * Send a quote request with quoteLines(). A TackQuote that no longer takes the store ids (an
+     * older release put back within the hour support() is kept) answers 400 for the whole request:
+     * nothing was created, so it is sent once more without them, and they stay out until the next
+     * ping.
+     *
+     * @param TackApiClient $client
+     * @param array         $payload
+     *
+     * @return array|string as TackApiClient::createQuoteRequest()
+     */
+    public function sendQuote($client, $payload)
+    {
+        $result = $client->createQuoteRequest($payload);
+        $known = array();
+        foreach ($payload['lineItems'] as $line) {
+            unset($line['storeProductId'], $line['storeOption']);
+            $known[] = $line;
+        }
+        $status = is_array($client->lastFailure) ? (int) $client->lastFailure['status'] : 0;
+        if (!is_string($result) || $status !== 400 || $known === $payload['lineItems']) {
+            return $result;
+        }
+        $kept = defined('TACK_GRID_SUPPORT') ? json_decode((string) TACK_GRID_SUPPORT, true) : null;
+        if (is_array($kept)) {
+            tack_quote_config_write('TACK_GRID_SUPPORT', (string) json_encode(array('store_ids' => false) + $kept));
+        }
+
+        return $client->createQuoteRequest(array('lineItems' => $known) + $payload);
+    }
+
+    /**
      * The posted `[{id, quantity}]` JSON as combination id => units. One line more than
      * allowed is kept, so the shopper can be told instead of losing some without a word.
      *

@@ -17,6 +17,8 @@
  *   G7 pricesOf(): forget what the cart holds.
  *   G8 respond(): accept any token for `add`.
  *   G0 quoteLines(): drop the store_ids check -> "model, name with the options".
+ *   G0b sendQuote(): drop the second request, the config write, or the `!== 400` check
+ *       -> "gets the request without them", "stay out until the next ping", "is sent once".
  *   G9 quoteLines(): send externalProductId, or accept another product's option.
  *   G10 add(): report every line as added.
  *   G11 add(): pass only the typed units (add_cart() sets a quantity).
@@ -651,13 +653,38 @@ $api->capabilities = array('option_grid', 'store_line_ids');
 $items = $grid->quoteLines($grid->product(7), array($navyXl => 3));
 check('product and options named in the store, once TackQuote takes them',
     $items[0]['storeProductId'] === '7' && $items[0]['storeOption'] === $navyXl && !isset($items[0]['externalProductId']));
+
+/** A TackQuote put back to a release that does not know the store ids. */
+class OlderTackQuote
+{
+    public $lastFailure = null;
+    public $status = 400;
+    public $calls = array();
+
+    public function createQuoteRequest($payload)
+    {
+        $this->calls[] = $payload;
+        $this->lastFailure = isset($payload['lineItems'][0]['storeProductId']) ? array('status' => $this->status, 'code' => '') : null;
+
+        return $this->lastFailure === null ? array('id' => 'q-1') : 'property storeProductId should not exist';
+    }
+}
+$older = new OlderTackQuote();
+$older->status = 422;
+check('any other failure is sent once', is_string($grid->sendQuote($older, array('note' => 'n', 'lineItems' => $items))) && count($older->calls) === 1);
+$older = new OlderTackQuote();
+check('a TackQuote that no longer takes them gets the request without them', $grid->sendQuote($older, array('note' => 'n', 'lineItems' => $items)) === array('id' => 'q-1')
+    && count($older->calls) === 2 && $older->calls[1]['note'] === 'n'
+    && $older->calls[1]['lineItems'] === array(array_diff_key($items[0], array('storeProductId' => 1, 'storeOption' => 1))));
+$kept = json_decode(Store::$config['TACK_GRID_SUPPORT'], true);
+check('and they stay out until the next ping', $kept['store_ids'] === false && $kept['supported'] === true && isset($kept['account']));
 $api->capabilities = array('lifecycle', 'option_grid');
 check('not another product\'s option', $grid->quoteLines($grid->product(7), array($navyXl => 3, '3:99,5:21' => 1)) === null);
 check('no lines, no request', $grid->quoteLines($grid->product(7), array()) === null);
 check('lines are read strictly', TackOptionGrid::parseLines('[{"id":"3:11,5:21","quantity":"2"},{"id":"3:11,5:21","quantity":1},{"id":"x","quantity":1},{"id":"3:12","quantity":-1}]') === array($navyS => 3)
     && TackOptionGrid::parseLines(array('x')) === array());
 $endpoint = file_get_contents(__DIR__ . '/../ajax_tack_quote_request.php');
-check('the request uses them', strpos($endpoint, "'lineItems' => \$gridItems !== null ? \$gridItems : array(") !== false && strpos($endpoint, 'TackOptionGrid::parseLines($_POST[\'lines\'])') !== false);
+check('the request uses them', strpos($endpoint, '$grid->sendQuote($client, $payload)') !== false && strpos($endpoint, "'lineItems' => \$gridItems !== null ? \$gridItems : array(") !== false && strpos($endpoint, 'TackOptionGrid::parseLines($_POST[\'lines\'])') !== false);
 
 echo 'What ships' . PHP_EOL;
 $package = file_get_contents(__DIR__ . '/../scripts/package.sh');
