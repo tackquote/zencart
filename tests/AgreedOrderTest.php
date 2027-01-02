@@ -26,6 +26,10 @@
  *   A17 addressColumns(): do not cut -> "longer than its column".
  *   A18 products(): drop option_twice -> "one option with two values".
  *   A19 products(): drop option_display_only -> "a value set to display only".
+ *   A21 placeLocked(): drop the LOWER(customers_email_address) condition -> "gave to another order".
+ *   A22 keep(): always now() -> "changes the buyer's email".
+ *   A23 placeLocked(): drop the 600 seconds branch -> "an order of version 1.7.0".
+ *   A24 literal(): bindVars(..., 'string') instead -> "with NULL in them".
  *   A20 capabilities(): list it without hasTable() -> "may not create the table".
  *
  * Run: php tests/AgreedOrderTest.php   (exit 0 = all passed)
@@ -128,9 +132,15 @@ class FakeDb
 
     public function bindVars($sql, $name, $value, $type)
     {
-        $bound = $type === 'string' ? "'" . addslashes($value) . "'" : (string) ($type === 'integer' ? (int) $value : (float) $value);
+        // As Zen Cart does it: a text with NULL in it is no text.
+        $bound = $type === 'string' ? (preg_match('/NULL/', $value) ? 'null' : "'" . addslashes($value) . "'") : (string) ($type === 'integer' ? (int) $value : (float) $value);
 
         return str_replace($name, $bound, $sql);
+    }
+
+    public function prepare_input($value)
+    {
+        return addslashes($value);
     }
 
     public function insert_ID()
@@ -160,7 +170,10 @@ class FakeDb
             }
             $this->tables[$m[1]][++$this->last] = array_combine(explode(', ', $m[2]), $values);
             if (isset($this->tables[$m[1]][$this->last]['date_purchased'])) {
+                // Later than the reference was kept first, and before it is kept again.
+                $this->now += 2;
                 $this->tables[$m[1]][$this->last]['date_purchased'] = $this->now;
+                $this->now += 2;
             }
             if ($this->diesAfter !== '' && $m[1] === $this->diesAfter) {
                 throw new RuntimeException('the process stopped');
@@ -194,8 +207,9 @@ class FakeDb
                 array('Field' => 'delivery_address_format_id', 'Type' => 'int(5)'),
             ));
         }
-        if (preg_match("/^REPLACE INTO zc_tackquote_order .*VALUES \('(\w+)', (\d+), (\d), now\(\)\)$/s", $sql, $m)) {
-            $this->kept[$m[1]] = array('orders_id' => (int) $m[2], 'placed' => $m[3], 'date_added' => $this->now);
+        if (preg_match("/^REPLACE INTO zc_tackquote_order .*VALUES \('(\w+)', (\d+), (\d),\s+(COALESCE\(\(SELECT o\.date_purchased FROM zc_orders o WHERE o\.orders_id = \\2\), )?now\(\)\)?\)$/s", $sql, $m)) {
+            $made = !empty($m[4]) && isset($this->tables['zc_orders'][(int) $m[2]]) ? $this->tables['zc_orders'][(int) $m[2]]['date_purchased'] : $this->now;
+            $this->kept[$m[1]] = array('orders_id' => (int) $m[2], 'placed' => $m[3], 'date_added' => $made);
 
             return new FakeRows(array());
         }
@@ -208,8 +222,12 @@ class FakeDb
             // The statement's own conditions on the joined order.
             $joined = $order !== null && (strpos($sql, 'AND (o.payment_method = ') === false
                 || $order['payment_method'] === 'TackQuote ' . $m[1]
-                || (strpos($sql, 'o.orders_status > 0 AND ABS(TIMESTAMPDIFF(SECOND, t.date_added, o.date_purchased)) <= 600') !== false
-                    && $order['orders_status'] > 0 && abs($kept['date_added'] - $order['date_purchased']) <= 600));
+                || ($order['orders_status'] > 0 && strpos($sql, 'o.orders_status > 0 AND (') !== false
+                    && ((strpos($sql, 'o.date_purchased = t.date_added') !== false && $kept['date_added'] === $order['date_purchased'])
+                        || (strpos($sql, 'ABS(TIMESTAMPDIFF(SECOND, t.date_added, o.date_purchased)) <= 600') !== false
+                            && abs($kept['date_added'] - $order['date_purchased']) <= 600
+                            && (!preg_match("/\s+AND LOWER\(o\.customers_email_address\) = LOWER\('([^']*)'\)/", $sql, $e)
+                                || strtolower($e[1]) === strtolower($order['customers_email_address']))))));
 
             return new FakeRows(array($kept + array('orders_status' => $joined ? $order['orders_status'] : null)));
         }
@@ -383,8 +401,29 @@ $broken->now += 5000;
 list($status, $body) = place(array(), $broken);
 check('one that stopped before its number was kept is found, and no second one stays', $status === 201 && count($broken->rows('zc_orders')) === 1, $broken->rows('zc_orders'));
 
-foreach (array('0', '1') as $theirStatus) {
-    $theirs = array('payment_method' => 'Check', 'orders_status' => $theirStatus, 'date_purchased' => 1005000);
+$named = new FakeDb();
+$null = array('customer' => array('email' => 'NULL@example.com', 'firstName' => 'Ana', 'lastName' => 'NULL'), 'note' => 'NULL MODEM CABLE');
+list($status, $body) = place($null, $named);
+$row = $named->rows('zc_orders');
+check('texts with NULL in them are written as they are', $status === 201 && $row[0]['customers_name'] === 'Ana NULL' && $row[0]['customers_email_address'] === 'NULL@example.com', $row);
+$named->kept['tqo_0123456789abcdef01234567']['date_added'] = $named->tables['zc_orders'][$body['id']]['date_purchased'] - 60;
+list($status, $again) = place($null, $named);
+check('and an order of version 1.7.0 for such a buyer is found again', $status === 200 && $again['id'] === $body['id'], $again);
+
+$old = new FakeDb();
+list(, $body) = place(array(), $old);
+$old->tables['zc_orders'][$body['id']]['customers_email_address'] = 'other@example.com';
+list($status, $again) = place(array(), $old);
+check('an edit that changes the buyer\'s email does not hide the order', $status === 200 && $again['id'] === $body['id'], $again);
+$old->tables['zc_orders'][$body['id']]['customers_email_address'] = 'BUYER@example.com';
+$old->kept['tqo_0123456789abcdef01234567']['date_added'] = 1000000;
+list($status, $again) = place(array(), $old);
+check('an order of version 1.7.0, kept with another time, is still found and now kept with its own', $status === 200 && $again['id'] === $body['id']
+    && $old->kept['tqo_0123456789abcdef01234567']['date_added'] === $old->tables['zc_orders'][$body['id']]['date_purchased'], array($again, $old->kept));
+
+// An order without a status and one with, of another day and of the next minute.
+foreach (array(array('0', 1005000), array('1', 1005000), array('0', 1000060), array('1', 1000060)) as $their) {
+    $theirs = array('payment_method' => 'Check', 'customers_email_address' => 'shopper@example.com', 'orders_status' => $their[0], 'date_purchased' => $their[1]);
     $reused = new FakeDb();
     list(, $body) = place(array(), $reused);
     $reused->tables['zc_orders'][$body['id']] = $theirs;

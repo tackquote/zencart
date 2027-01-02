@@ -154,21 +154,19 @@ class TackAgreedOrder
 
         // A database can give a deleted order's id to another order, so the id alone is not
         // enough: the order has our reference while it is unfinished, and after that a status
-        // and a date in the minutes this table says. An order in the store keeps both.
+        // and the date this table kept of it (keep()). Version 1.7.0 kept the time it was written
+        // instead: for those rows the order is from the same minutes and for this buyer.
         //
         // The last argument: Zen Cart answers a SELECT it has run before from memory.
         $unfinished = "'" . self::UNFINISHED . $order['reference'] . "'";
-        $kept = $db->Execute(
-            "SELECT t.orders_id, t.placed, o.orders_status
+        $find = "SELECT t.orders_id, t.placed, o.orders_status
              FROM " . DB_PREFIX . self::TABLE . " t
              LEFT JOIN " . TABLE_ORDERS . " o ON o.orders_id = t.orders_id AND (o.payment_method = " . $unfinished . "
-               OR (o.orders_status > 0 AND ABS(TIMESTAMPDIFF(SECOND, t.date_added, o.date_purchased)) <= 600))
-             WHERE t.reference = '" . $order['reference'] . "'",
-            false,
-            false,
-            0,
-            true
-        );
+               OR (o.orders_status > 0 AND (o.date_purchased = t.date_added
+                 OR (ABS(TIMESTAMPDIFF(SECOND, t.date_added, o.date_purchased)) <= 600
+                   AND LOWER(o.customers_email_address) = LOWER(" . self::literal($order['email']) . ")))))
+             WHERE t.reference = '" . $order['reference'] . "'";
+        $kept = $db->Execute($find, false, false, 0, true);
         if (!$kept->EOF && (int) $kept->fields['orders_id'] === 0) {
             // Stopped before the order's id was kept.
             $kept = $db->Execute(
@@ -188,6 +186,7 @@ class TackAgreedOrder
         }
         if ($status !== null) {
             if ($placed || (int) $status > 0) {
+                $this->keep($order['reference'], $id, 1);
                 // The first answer may never have arrived, and with it what the seller has to finish.
                 $products = $this->products($order['lines'], $languageId);
                 $missing = isset($products['error']) ? array() : self::missing($products);
@@ -214,6 +213,8 @@ class TackAgreedOrder
     }
 
     /**
+     * Which order this reference has, and when that order was made.
+     *
      * @param string $reference
      * @param int    $id
      * @param int    $placed    1 once every row of the order is written
@@ -224,7 +225,8 @@ class TackAgreedOrder
 
         $db->Execute(
             "REPLACE INTO " . DB_PREFIX . self::TABLE . " (reference, orders_id, placed, date_added)
-             VALUES ('" . $reference . "', " . (int) $id . ", " . (int) $placed . ", now())"
+             VALUES ('" . $reference . "', " . (int) $id . ", " . (int) $placed . ",
+               COALESCE((SELECT o.date_purchased FROM " . TABLE_ORDERS . " o WHERE o.orders_id = " . (int) $id . "), now()))"
         );
     }
 
@@ -540,13 +542,10 @@ class TackAgreedOrder
     {
         global $db;
 
-        $sql = $db->bindVars(
-            "SELECT customers_id FROM " . TABLE_CUSTOMERS . " WHERE LOWER(customers_email_address) = :email: LIMIT 1",
-            ':email:',
-            strtolower($order['email']),
-            'string'
+        $customer = $db->Execute(
+            "SELECT customers_id FROM " . TABLE_CUSTOMERS . " WHERE LOWER(customers_email_address) = "
+            . self::literal(strtolower($order['email'])) . " LIMIT 1"
         );
-        $customer = $db->Execute($sql);
 
         list($addresses, $cut) = $this->addressColumns($order);
         // Status 0 and our reference until every row is there (see placeLocked()).
@@ -775,12 +774,10 @@ class TackAgreedOrder
         if ($region === '') {
             return '';
         }
-        $row = $db->Execute($db->bindVars(
-            "SELECT zone_name FROM " . TABLE_ZONES . " WHERE zone_country_id = " . (int) $countryId . " AND zone_code = :code: LIMIT 1",
-            ':code:',
-            $region,
-            'string'
-        ));
+        $row = $db->Execute(
+            "SELECT zone_name FROM " . TABLE_ZONES . " WHERE zone_country_id = " . (int) $countryId
+            . " AND zone_code = " . self::literal($region) . " LIMIT 1"
+        );
 
         return $row->EOF ? $region : (string) $row->fields['zone_name'];
     }
@@ -811,6 +808,21 @@ class TackAgreedOrder
     }
 
     /**
+     * A text as SQL. Not bindVars(): its 'string' answers SQL null for every text with NULL in it,
+     * so a "NULL MODEM CABLE", or a buyer of that name, could not be written.
+     *
+     * @param string $value
+     *
+     * @return string
+     */
+    private static function literal($value)
+    {
+        global $db;
+
+        return "'" . $db->prepare_input((string) $value) . "'";
+    }
+
+    /**
      * @param string $table
      * @param array  $values column => value
      * @param array  $now    columns set to the database's time
@@ -821,9 +833,9 @@ class TackAgreedOrder
 
         $sql = array();
         foreach ($values as $column => $value) {
-            $type = is_int($value) ? 'integer' : (is_float($value) ? 'float' : 'string');
-            // One value at a time: bindVars() replaces inside what is already bound.
-            $sql[$column] = $db->bindVars(':value:', ':value:', $value, $type);
+            $sql[$column] = is_int($value) || is_float($value)
+                ? $db->bindVars(':value:', ':value:', $value, is_int($value) ? 'integer' : 'float')
+                : self::literal($value);
         }
         foreach ($now as $column) {
             $sql[$column] = 'now()';

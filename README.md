@@ -33,6 +33,21 @@ built by `bash scripts/package.sh` (writes `dist/tack-zencart.zip`).
 This repository is build/source only. No Zen Cart plugin-directory listing
 is claimed.
 
+> **New in 1.7.1.**
+>
+> - **Errors a shopper can read.** When TackQuote refuses a request, the shopper reads your store's
+>   own sentence with the name of the field to check. What TackQuote wrote is in Zen Cart's log
+>   folder. The sentences are in
+>   `includes/languages/english/extra_definitions/tack_quote_form.php`.
+> - **A reused order number is told apart.** When the order of a quote was deleted and your database
+>   gave its number to another order within ten minutes, that order was taken for the quote's.
+> - **The quantity on the product page is used.** The quote form opens with the number beside
+>   "Add to Cart". It always opened with 1 in Zen Cart's own templates.
+> - **Names with NULL in them.** An order at agreed prices with the word NULL in capitals in a name, a
+>   product or the email, such as "NULL MODEM CABLE", is placed. Before, it could not be written.
+>
+> To upgrade from 1.7.0, copy the files of the new zip over the old ones. There is no SQL to run.
+>
 > **New in 1.7.0 (2027-01-02).**
 >
 > - **Orders at the agreed prices.** An accepted quote that TackQuote turns into an order here has
@@ -564,8 +579,10 @@ using `$db->bindVars()` for every non-integer value and `(int)` casts elsewhere.
   kept for five minutes in hidden configuration rows (`TACK_REGISTRATION_POLICY`,
   `TACK_REGISTRATION_UNTIL`). This form has no company input, so company-only details are
   not asked. An older TackQuote answers 404 and the form stays as it was.
-- **Shopper errors.** A failed request shows one fixed line (`TACK_QUOTE_TEXT_UNAVAILABLE`).
-  TackQuote's own message is shown only for 400 and 422, where it names the field to fix.
+- **Shopper errors.** A failed request shows one fixed line (`TACK_QUOTE_TEXT_UNAVAILABLE`), or
+  for 400 and 422 the fields to check (`TACK_QUOTE_TEXT_CHECK`). Only a sentence about the
+  seller's own questions ("Industry is required.") is shown as TackQuote wrote it. The original
+  goes to Zen Cart's log folder.
 - **Revoked key.** A `401` with `code: api_key_invalid` stores a hash of the key in
   `TACK_KEY_REVOKED` and hides the button. A successful Test connection under
   Tools > TackQuote clears it; a newly saved key starts clean.
