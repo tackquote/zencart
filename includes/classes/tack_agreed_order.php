@@ -48,6 +48,9 @@ class TackAgreedOrder
      */
     const TABLE = 'tackquote_order';
 
+    /** The payment method of an order that is being written, in front of its reference. */
+    const UNFINISHED = 'TackQuote ';
+
     /** @return array what this store tells TackQuote it can do */
     public function capabilities()
     {
@@ -149,12 +152,34 @@ class TackAgreedOrder
     {
         global $db;
 
+        // A database can give a deleted order's id to another order, so the id alone is not
+        // enough: the order has our reference while it is unfinished, and after that a status
+        // and a date in the minutes this table says. An order in the store keeps both.
+        //
+        // The last argument: Zen Cart answers a SELECT it has run before from memory.
+        $unfinished = "'" . self::UNFINISHED . $order['reference'] . "'";
         $kept = $db->Execute(
             "SELECT t.orders_id, t.placed, o.orders_status
              FROM " . DB_PREFIX . self::TABLE . " t
-             LEFT JOIN " . TABLE_ORDERS . " o ON o.orders_id = t.orders_id
-             WHERE t.reference = '" . $order['reference'] . "'"
+             LEFT JOIN " . TABLE_ORDERS . " o ON o.orders_id = t.orders_id AND (o.payment_method = " . $unfinished . "
+               OR (o.orders_status > 0 AND ABS(TIMESTAMPDIFF(SECOND, t.date_added, o.date_purchased)) <= 600))
+             WHERE t.reference = '" . $order['reference'] . "'",
+            false,
+            false,
+            0,
+            true
         );
+        if (!$kept->EOF && (int) $kept->fields['orders_id'] === 0) {
+            // Stopped before the order's id was kept.
+            $kept = $db->Execute(
+                "SELECT orders_id, 0 AS placed, orders_status FROM " . TABLE_ORDERS . "
+                 WHERE payment_method = " . $unfinished . " AND orders_status = 0 LIMIT 1",
+                false,
+                false,
+                0,
+                true
+            );
+        }
         $id = $kept->EOF ? 0 : (int) $kept->fields['orders_id'];
         $status = $id > 0 ? $kept->fields['orders_status'] : null;
         $placed = $id > 0 && (int) $kept->fields['placed'] === 1;
@@ -524,14 +549,15 @@ class TackAgreedOrder
         $customer = $db->Execute($sql);
 
         list($addresses, $cut) = $this->addressColumns($order);
-        // Status 0 until every row is there (see placeLocked()).
+        // Status 0 and our reference until every row is there (see placeLocked()).
+        $this->keep($order['reference'], 0, 0);
         $this->insert(TABLE_ORDERS, $addresses + array(
             'customers_id' => $customer->EOF ? 0 : (int) $customer->fields['customers_id'],
             'customers_name' => $order['name'],
             'customers_email_address' => $order['email'],
             'delivery_name' => $order['name'],
             'billing_name' => $order['name'],
-            'payment_method' => 'TackQuote',
+            'payment_method' => self::UNFINISHED . $order['reference'],
             'orders_status' => 0,
             'currency' => $currency['code'],
             'currency_value' => $money['rate'],
@@ -609,7 +635,7 @@ class TackAgreedOrder
             'comments' => trim('Created from TackQuote. ' . $order['note'] . $cut),
             'updated_by' => 'TackQuote connector',
         ), array('date_added'));
-        $db->Execute("UPDATE " . TABLE_ORDERS . " SET orders_status = " . $statusId . " WHERE orders_id = " . $id);
+        $db->Execute("UPDATE " . TABLE_ORDERS . " SET orders_status = " . $statusId . ", payment_method = 'TackQuote' WHERE orders_id = " . $id);
         $this->keep($order['reference'], $id, 1);
 
         return $this->answer($id, $languageId, false, $money['rounded'], self::missing($products));

@@ -35,6 +35,7 @@ foreach (array('ORDERS', 'ORDERS_PRODUCTS', 'ORDERS_PRODUCTS_ATTRIBUTES', 'ORDER
     'PRODUCTS', 'PRODUCTS_DESCRIPTION', 'PRODUCTS_ATTRIBUTES', 'PRODUCTS_OPTIONS', 'PRODUCTS_OPTIONS_VALUES', 'CUSTOMERS', 'CURRENCIES', 'COUNTRIES', 'ZONES') as $table) {
     define('TABLE_' . $table, 'zc_' . strtolower($table));
 }
+require __DIR__ . '/query_cache.php';
 define('DB_PREFIX', 'zc_');
 define('PRODUCTS_OPTIONS_TYPE_SELECT', 0);
 define('PRODUCTS_OPTIONS_TYPE_RADIO', '2');
@@ -101,6 +102,10 @@ class TestOrder extends TackAgreedOrder
 
 class FakeDb
 {
+    use RemembersQueries;
+
+    /** The database's clock, in seconds. */
+    public $now = 1000000;
     public $ownTable = false;
     public $messageRequired = 0;
     public $mayCreate = true;
@@ -111,6 +116,8 @@ class FakeDb
     public $tables = array();
     public $locked = false;
     public $failOn = '';
+    /** The table whose next row is the last thing written. */
+    public $diesAfter = '';
     private $last = 100;
     public $currencies = array(
         'USD' => array('value' => '1.000000', 'decimal_places' => '2'),
@@ -136,7 +143,7 @@ class FakeDb
         return array_values(isset($this->tables[$table]) ? $this->tables[$table] : array());
     }
 
-    public function Execute($sql)
+    private function run($sql)
     {
         if ($this->failOn !== '' && strpos($sql, $this->failOn) !== false) {
             throw new RuntimeException('database stopped');
@@ -152,6 +159,12 @@ class FakeDb
                 $values[] = isset($one[2]) ? $one[2] : stripslashes($one[1]);
             }
             $this->tables[$m[1]][++$this->last] = array_combine(explode(', ', $m[2]), $values);
+            if (isset($this->tables[$m[1]][$this->last]['date_purchased'])) {
+                $this->tables[$m[1]][$this->last]['date_purchased'] = $this->now;
+            }
+            if ($this->diesAfter !== '' && $m[1] === $this->diesAfter) {
+                throw new RuntimeException('the process stopped');
+            }
 
             return new FakeRows(array());
         }
@@ -164,8 +177,8 @@ class FakeDb
 
             return new FakeRows(array());
         }
-        if (preg_match('/^UPDATE zc_orders SET orders_status = (\d+) WHERE orders_id = (\d+)$/', $sql, $m)) {
-            $this->tables['zc_orders'][(int) $m[2]]['orders_status'] = $m[1];
+        if (preg_match('/^UPDATE zc_orders SET orders_status = (\d+), payment_method = \'(\w+)\' WHERE orders_id = (\d+)$/', $sql, $m)) {
+            $this->tables['zc_orders'][(int) $m[3]] = array('orders_status' => $m[1], 'payment_method' => $m[2]) + $this->tables['zc_orders'][(int) $m[3]];
 
             return new FakeRows(array());
         }
@@ -182,7 +195,7 @@ class FakeDb
             ));
         }
         if (preg_match("/^REPLACE INTO zc_tackquote_order .*VALUES \('(\w+)', (\d+), (\d), now\(\)\)$/s", $sql, $m)) {
-            $this->kept[$m[1]] = array('orders_id' => (int) $m[2], 'placed' => $m[3]);
+            $this->kept[$m[1]] = array('orders_id' => (int) $m[2], 'placed' => $m[3], 'date_added' => $this->now);
 
             return new FakeRows(array());
         }
@@ -190,9 +203,24 @@ class FakeDb
             if (!isset($this->kept[$m[1]])) {
                 return new FakeRows(array());
             }
-            $id = $this->kept[$m[1]]['orders_id'];
+            $kept = $this->kept[$m[1]];
+            $order = isset($this->tables['zc_orders'][$kept['orders_id']]) ? $this->tables['zc_orders'][$kept['orders_id']] : null;
+            // The statement's own conditions on the joined order.
+            $joined = $order !== null && (strpos($sql, 'AND (o.payment_method = ') === false
+                || $order['payment_method'] === 'TackQuote ' . $m[1]
+                || (strpos($sql, 'o.orders_status > 0 AND ABS(TIMESTAMPDIFF(SECOND, t.date_added, o.date_purchased)) <= 600') !== false
+                    && $order['orders_status'] > 0 && abs($kept['date_added'] - $order['date_purchased']) <= 600));
 
-            return new FakeRows(array($this->kept[$m[1]] + array('orders_status' => isset($this->tables['zc_orders'][$id]) ? $this->tables['zc_orders'][$id]['orders_status'] : null)));
+            return new FakeRows(array($kept + array('orders_status' => $joined ? $order['orders_status'] : null)));
+        }
+        if (preg_match("/FROM zc_orders\s+WHERE payment_method = '([^']*)' AND orders_status = 0 LIMIT 1$/", $sql, $m)) {
+            foreach (isset($this->tables['zc_orders']) ? $this->tables['zc_orders'] : array() as $id => $row) {
+                if ($row['payment_method'] === $m[1] && (string) $row['orders_status'] === '0') {
+                    return new FakeRows(array(array('orders_id' => $id, 'placed' => '0', 'orders_status' => '0')));
+                }
+            }
+
+            return new FakeRows(array());
         }
         if (strpos($sql, 'SELECT orders_status_name FROM zc_orders_status') === 0) {
             return new FakeRows(array(array('orders_status_name' => $this->statusName)));
@@ -261,6 +289,7 @@ function place($over = array(), $fake = null)
 {
     global $db;
     $db = $fake === null ? new FakeDb() : $fake;
+    $db->forget();
     $placer = new TestOrder();
 
     // Through JSON, as the connector reads it.
@@ -287,7 +316,7 @@ $order = $order[0];
 $lines = $db->rows('zc_orders_products');
 $options = $db->rows('zc_orders_products_attributes');
 check('places the order and answers its total', $status === 201 && $body['total'] === '219.43' && $body['replayed'] === false, $body);
-check('the order holds the agreed total and tax, and a real status', $order['order_total'] === '219.43' && $order['order_tax'] === '16.03' && $order['orders_status'] === '1', $order);
+check('the order holds the agreed total and tax, and a real status', $order['order_total'] === '219.43' && $order['order_tax'] === '16.03' && $order['orders_status'] === '1' && $order['payment_method'] === 'TackQuote', $order);
 check('each line keeps its agreed price beside the catalog price', $lines[0]['final_price'] === '17.99' && $lines[0]['products_price'] === '20', $lines);
 check('the chosen options are on their line', array_column($options, 'products_options_values') === array('Large', 'Red') && array_column($options, 'products_options_id') === array('1', '2'), $options);
 check('every amount of the quote is its own row', array_column($db->rows('zc_orders_total'), 'text', 'class') === array(
@@ -342,6 +371,35 @@ try {
 $half = $broken->rows('zc_orders');
 list($status, $body) = place(array(), $broken);
 check('an order left unfinished is not taken for a placed one', $half[0]['orders_status'] === '0' && $status === 201 && count($broken->rows('zc_orders')) === 1 && count($broken->rows('zc_orders_products')) === 2, $body);
+
+$broken = new FakeDb();
+$broken->diesAfter = 'zc_orders';
+try {
+    place(array(), $broken);
+} catch (RuntimeException $e) {
+    $broken->diesAfter = '';
+}
+$broken->now += 5000;
+list($status, $body) = place(array(), $broken);
+check('one that stopped before its number was kept is found, and no second one stays', $status === 201 && count($broken->rows('zc_orders')) === 1, $broken->rows('zc_orders'));
+
+foreach (array('0', '1') as $theirStatus) {
+    $theirs = array('payment_method' => 'Check', 'orders_status' => $theirStatus, 'date_purchased' => 1005000);
+    $reused = new FakeDb();
+    list(, $body) = place(array(), $reused);
+    $reused->tables['zc_orders'][$body['id']] = $theirs;
+    list($status, $again) = place(array(), $reused);
+    check('a number the store gave to another order is not ours: placed, and deleted since', $status === 409 && $again['code'] === 'order_deleted' && $reused->tables['zc_orders'] === array($body['id'] => $theirs), $again);
+    $reused->kept['tqo_0123456789abcdef01234567']['placed'] = '0';
+    list($status, $again) = place(array(), $reused);
+    check('started only: an order of its own, and theirs is not deleted', $status === 201 && $again['id'] !== $body['id'] && $reused->tables['zc_orders'][$body['id']] === $theirs, $again);
+}
+
+$twice = new FakeDb();
+$db = $twice;
+$keeper = new TestChoice();
+$first = $keeper->keep(8, array('texts' => array(3 => 'seen once')) + TackChosenOptions::NOTHING);
+check('the first quote with a choice names it already', $first !== '' && $first === $keeper->keep(8, array('texts' => array(3 => 'seen once')) + TackChosenOptions::NOTHING), $first);
 
 list($status, $body) = place(array('lines' => array(
     array('productId' => 7, 'quantity' => 1, 'unitPrice' => '10', 'lineTotal' => '10.00'),
@@ -428,6 +486,29 @@ $order = $db->rows('zc_orders');
 $history = $db->rows('zc_orders_status_history');
 check('a buyer\'s text cannot put markup in the store\'s admin', strpbrk($order[0]['customers_name'] . $history[0]['comments'], '<>') === false && substr($order[0]['customers_name'], -6) === ' Buyer', $order);
 
+/** The module's real config writer, in a store that has not kept anything yet. */
+class ConfigDb
+{
+    use RemembersQueries;
+    public $rows = array();
+    public $inserts = 0;
+    private function run($sql)
+    {
+        if (strpos($sql, 'INSERT') === 0) {
+            $this->inserts++;
+            $this->rows[] = array('configuration_id' => 1);
+        }
+
+        return new FakeRows(strpos($sql, 'SELECT') === 0 ? $this->rows : array());
+    }
+}
+define('TABLE_CONFIGURATION', 'zc_configuration');
+require __DIR__ . '/../includes/functions/extra_functions/tack_quote_registration.php';
+$db = new ConfigDb();
+tack_quote_config_write('TACK_GRID_SUPPORT', 'a');
+tack_quote_config_write('TACK_GRID_SUPPORT', 'b');
+check('a setting written twice in one request is one row', $db->inserts === 1);
+
 // The connector script itself, in its own process with a stand-in for application_top.php.
 $store = sys_get_temp_dir() . '/tack-agreed-order-' . getmypid();
 mkdir($store . '/tack-connector', 0777, true);
@@ -441,19 +522,26 @@ define("TACK_CONNECTOR_TOKEN", "store-token");
 $_SESSION = array("languages_id" => 1);
 define("DB_PREFIX", "");
 class Found { public $EOF = false; public $fields = array(); }
-class Db { public function Execute($sql) { return new Found(); } }
+class Db { public function Execute($sql) {
+    if (strpos($sql, "FROM currencies") !== false) { echo "<b>Warning</b> in /srv/www/store/includes/x.php"; die("WARNING: An Error occurred, please refresh the page and try again."); }
+    return new Found();
+} }
+define("TABLE_CURRENCIES", "currencies");
 $db = new Db();
 ');
 file_put_contents($store . '/run.php', '<?php
 $_SERVER["REQUEST_METHOD"] = $argv[1];
 $_GET["tack_path"] = $argv[2];
 $_SERVER["HTTP_AUTHORIZATION"] = "Bearer " . $argv[3];
-register_shutdown_function(function () { echo "\n" . http_response_code(); });
+ob_start(function ($out) { return $out . "\n" . http_response_code(); });
 require __DIR__ . "/tack-connector/index.php";
 ');
-function connector($method, $path, $token)
+function connector($method, $path, $token, $body = null)
 {
     global $store;
+    // php://input is empty on the command line.
+    $script = file_get_contents(__DIR__ . '/../tack-connector/index.php');
+    file_put_contents($store . '/tack-connector/index.php', str_replace("file_get_contents('php://input')", var_export((string) ($body === null ? '' : json_encode($body)), true), $script));
     $out = explode("\n", (string) shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($store . '/run.php') . ' ' . $method . ' ' . escapeshellarg($path) . ' ' . $token));
 
     return array((int) array_pop($out), json_decode(implode("\n", $out), true));
@@ -466,6 +554,8 @@ list($status, $body) = connector('POST', 'priced-orders', 'store-token');
 check('the route reaches the order code', $status === 400 && $body['code'] === 'invalid_body', array($status, $body));
 list($status, $body) = connector('GET', 'priced-orders', 'store-token');
 check('the route is POST only', $status === 405, array($status, $body));
+list($status, $body) = connector('POST', 'priced-orders', 'store-token', quote());
+check('a request the store stopped is answered in JSON, without paths', $status === 500 && $body === array('error' => 'Zen Cart stopped while it worked on this request. The reason is in its logs folder.', 'code' => 'internal_error'), array($status, $body));
 unlink($store . '/includes/classes/tack_chosen_options.php');
 list($status, $body) = connector('GET', '', 'store-token');
 check('a store without the class does not offer the route', $status === 200 && $body['capabilities'] === array(), array($status, $body));

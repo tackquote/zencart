@@ -51,6 +51,22 @@ $tackConnectorAuthHeader = tack_connector_auth_header();
 chdir(dirname(__DIR__));
 require 'includes/application_top.php';
 
+// Every answer is JSON. Zen Cart ends a request on a database error with a sentence of HTML and
+// HTTP 200, and a store that shows PHP errors prints the server's paths.
+$tackConnectorAnswered = false;
+$tackConnectorBuffers = ob_get_level();
+ob_start();
+register_shutdown_function(function () {
+    global $tackConnectorAnswered;
+    if (!$tackConnectorAnswered) {
+        tack_connector_fail(
+            500,
+            'internal_error',
+            'Zen Cart stopped while it worked on this request. The reason is in its logs folder.'
+        );
+    }
+});
+
 // Copied in with the rest of the module. A store that updated only this folder does not have
 // it, and the discovery document then does not offer the route.
 $tackConnectorPlacer = null;
@@ -96,6 +112,12 @@ function tack_connector_auth_header()
  */
 function tack_connector_respond($status, $payload)
 {
+    global $tackConnectorAnswered, $tackConnectorBuffers;
+
+    $tackConnectorAnswered = true;
+    while (ob_get_level() > $tackConnectorBuffers) {
+        ob_end_clean();
+    }
     http_response_code($status);
     header('Content-Type: application/json');
     // Authenticated, per-store data — never cacheable by an intermediary.
