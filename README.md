@@ -537,6 +537,17 @@ and its name in capitals in your language's `extra_definitions` folder, for exam
 
 Tests: `php tests/OptionGridTest.php` and `node tests/option-grid-browser.test.js`.
 
+## The quote button and a product's options (next release)
+
+- The button asks for the options the shopper chose, at the price your cart would charge for them
+  and that quantity, with the options in the name of the quote line. Before, the quote had the
+  product's own name and base price, whatever was chosen.
+- If an option still has to be chosen or filled in, the shopper is told which. To change the two
+  sentences, define `TACK_QUOTE_TEXT_CHOOSE` and `TACK_QUOTE_TEXT_ONE_TIME` in your language's
+  `extra_definitions` folder.
+- A one-time charge of an option is a quote line of its own.
+- Of an uploaded file only its name is in the quote. Ask the shopper for the file itself.
+
 ## Known gaps / what is not automatic
 
 - **No module-zip install.** Zen Cart has no equivalent of PrestaShop's Module

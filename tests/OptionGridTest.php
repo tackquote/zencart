@@ -28,6 +28,8 @@
  *   G18 breaksOf(): ignore products_priced_by_attribute.
  *   G19 the request endpoint: ignore `lines`.
  *   G20 evaluate(): let layout() ask, or drop rulesBroken().
+ *   G22 chosenLines(): let a missing option pass, keep a display only value, ignore the quantity,
+ *       drop the one-time charge, or send externalProductId; the endpoint: ignore its answer.
  *   G21 countAsk(): always yes. layout(): forget the old layout.
  *
  * Run: php tests/OptionGridTest.php   (exit 0 = all passed)
@@ -43,6 +45,10 @@ foreach (array('PRODUCTS', 'PRODUCTS_DESCRIPTION', 'PRODUCTS_OPTIONS', 'PRODUCTS
 }
 define('PRODUCTS_OPTIONS_TYPE_SELECT', 0);
 define('PRODUCTS_OPTIONS_TYPE_RADIO', '2');
+define('PRODUCTS_OPTIONS_TYPE_TEXT', '1');
+define('PRODUCTS_OPTIONS_TYPE_CHECKBOX', '3');
+define('PRODUCTS_OPTIONS_TYPE_FILE', '4');
+define('PRODUCTS_OPTIONS_TYPE_READONLY', '5');
 define('PRODUCTS_OPTIONS_SORT_ORDER', '0');
 define('PRODUCTS_OPTIONS_SORT_BY_PRICE', '1');
 define('DEFAULT_CURRENCY', 'USD');
@@ -145,7 +151,7 @@ class Store
         return $more + array(
             'options_values_id' => (string) $id, 'products_options_values_id' => (string) $id, 'products_options_values_name' => $name,
             'options_values_price' => '0.0000', 'attributes_display_only' => '0', 'attributes_price_onetime' => '0.0000',
-            'attributes_price_factor_onetime' => '0.0000', 'attributes_qty_prices_onetime' => '', 'attributes_qty_prices' => '', 'attributes_image' => '',
+            'attributes_required' => '0', 'attributes_price_factor_onetime' => '0.0000', 'attributes_qty_prices_onetime' => '', 'attributes_qty_prices' => '', 'attributes_image' => '',
         );
     }
 }
@@ -221,12 +227,14 @@ class ZenCartStandIn
                     $price = (float) $discount['discount_price'];
                 }
             }
+            $once = 0;
             foreach ($row['attributes'] as $option => $value) {
-                foreach (Store::$values[$option] as $known) {
-                    $price += $known['options_values_id'] === $value ? (float) $known['options_values_price'] : 0;
+                foreach (Store::$values[(int) $option] as $known) { // `5_chk21`, as add_cart() writes a checkbox
+                    $price += $known['options_values_id'] === (string) $value ? (float) $known['options_values_price'] : 0;
+                    $once += $known['options_values_id'] === (string) $value ? (float) $known['attributes_price_onetime'] : 0;
                 }
             }
-            $rows[] = array('id' => $id, 'quantity' => $row['qty'], 'final_price' => $price);
+            $rows[] = array('id' => $id, 'quantity' => $row['qty'], 'final_price' => $price, 'onetime_charges' => $once);
         }
 
         return $rows;
@@ -351,6 +359,21 @@ $navyS = '3:11,5:21';
 $navyXl = '3:12,5:21';
 $redS = '3:11,5:22';
 
+if ($case === 'request') {
+    // The real endpoint, with these stand-ins for application_top.php.
+    $root = sys_get_temp_dir() . '/tack-request-test-' . getmypid();
+    mkdir($root . '/includes', 0700, true);
+    touch($root . '/includes/application_top.php');
+    register_shutdown_function(function () use ($root) {
+        unlink($root . '/includes/application_top.php');
+        rmdir($root . '/includes');
+        rmdir($root);
+    });
+    chdir($root);
+    $_SERVER['REQUEST_METHOD'] = 'POST';
+    $_POST = array('email' => 'a@b.test', 'products_id' => '7', 'quantity' => '2', 'id' => array('5' => '21'));
+    require __DIR__ . '/../ajax_tack_quote_request.php';
+}
 if ($case !== '') {
     $got = data('grid');
     Store::$stock = array('' => 0);
@@ -651,7 +674,41 @@ check('no lines, no request', $grid->quoteLines($grid->product(7), array()) === 
 check('lines are read strictly', TackOptionGrid::parseLines('[{"id":"3:11,5:21","quantity":"2"},{"id":"3:11,5:21","quantity":1},{"id":"x","quantity":1},{"id":"3:12","quantity":-1}]') === array($navyS => 3)
     && TackOptionGrid::parseLines(array('x')) === array());
 $endpoint = file_get_contents(__DIR__ . '/../ajax_tack_quote_request.php');
-check('the request uses them', strpos($endpoint, "'lineItems' => \$gridItems !== null ? \$gridItems : array(") !== false && strpos($endpoint, 'TackOptionGrid::parseLines($_POST[\'lines\'])') !== false);
+check('the request uses them', strpos($endpoint, "'lineItems' => \$gridItems !== null ? \$gridItems : (!empty(\$chosenItems) ? \$chosenItems : array(") !== false && strpos($endpoint, 'TackOptionGrid::parseLines($_POST[\'lines\'])') !== false);
+
+echo 'The product\'s own button' . PHP_EOL;
+Store::reset();
+$pick = function ($posted, $quantity = 1) use ($grid) {
+    return $grid->chosenLines($grid->product(7), $posted, $quantity);
+};
+check('the chosen options, at the price the cart charges, and no product id', $pick(array('5' => '21', '3' => '12'), 3) === array(array(
+    'sku' => 'SHIRT', 'name' => 'Work shirt & tie (Color: Navy, Size: XL)', 'quantity' => 3, 'unitPrice' => 12.5)));
+Store::$discounts = array(array('discount_qty' => '10', 'discount_price' => '8.0000'));
+check('the price of this quantity', $pick(array('5' => '21', '3' => '11'), 10)[0]['unitPrice'] === 8.0);
+check('the shopper\'s cart is as it was', $_SESSION['cart']->contents === array() && $_SESSION['cart_errors'] === 'kept');
+check('an option not chosen is named', $pick(array('5' => '21')) === 'Size' && $pick(array()) === 'Color, Size' && $pick('x') === 'Color, Size');
+check('another product\'s value, or a list for one choice, is no choice', $pick(array('5' => '99', '3' => '11')) === 'Color' && $pick(array('5' => array('21'), '3' => '11')) === 'Color');
+Store::$values[3][] = Store::value(10, 'Please choose', array('attributes_display_only' => '1'));
+check('"Please choose" is no choice', $pick(array('5' => '21', '3' => '10')) === 'Size');
+Store::$values[3][0]['attributes_price_onetime'] = '5.0000';
+$got = $pick(array('5' => '21', '3' => '11'), 4);
+check('a one-time charge is a line of its own', count($got) === 2 && $got[0]['unitPrice'] === 10.0 && $got[1] === array(
+    'name' => 'One-time charge: Work shirt & tie (Color: Navy, Size: S)', 'quantity' => 1, 'unitPrice' => 5.0));
+Store::$options = array(5 => array('Extras', '3'), 3 => array('Engraving', '1'), 8 => array('Artwork', '4'), 9 => array('Care', '5'));
+Store::$values[5][0]['options_values_price'] = '1.0000';
+Store::$values[5][1]['options_values_price'] = '1.5000';
+Store::$values[3] = Store::$values[8] = array(Store::value(0, ''));
+Store::$values[9] = array(Store::value(31, 'Wash cold'));
+check('several ticked boxes, text and a file\'s name', $pick(array('5' => array('21' => '21', '22' => '22'), 'txt_3' => ' <3 ', 'txt_8' => 'logo.png')) === array(array(
+    'sku' => 'SHIRT', 'name' => 'Work shirt & tie (Extras: Navy, Extras: Red, Engraving: <3, Artwork: logo.png)', 'quantity' => 1, 'unitPrice' => 12.5)));
+check('a box that is gone is not left out without a word', $pick(array('5' => array('21', '99'))) === 'Extras');
+check('nothing to choose, or nothing chosen: the product itself', $pick(array('txt_3' => '', 'txt_8' => '')) === null);
+Store::$values[3][0]['attributes_required'] = '1';
+check('a text that must be filled in', $pick(array('txt_3' => ' ')) === 'Engraving');
+Store::$options = array();
+check('a product without options goes as before', $pick(array()) === null);
+$got = child('request');
+check('the shopper is told what to choose', $got === array('success' => false, 'message' => 'Choose or fill in on the product page first: Size.'));
 
 echo 'What ships' . PHP_EOL;
 $package = file_get_contents(__DIR__ . '/../scripts/package.sh');

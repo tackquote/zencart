@@ -115,6 +115,13 @@
               })
             )
           );
+        } else {
+          // The options chosen in the store's own product form: id[3], id[3][21], id[txt_4].
+          Array.prototype.forEach.call(document.querySelectorAll('[name^="id["]'), function (option) {
+            if (option.disabled || ((option.type === 'radio' || option.type === 'checkbox') && !option.checked)) return;
+            // A file is not sent, only its name.
+            body.set(option.name, option.type === 'file' ? (option.files[0] ? option.files[0].name : '') : option.value);
+          });
         }
         // Lane n10 G3: the seller's own questions, if the form shows any. The server reads
         // only the keys the seller's policy names.

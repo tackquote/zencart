@@ -450,6 +450,96 @@ class TackOptionGrid
     }
 
     /**
+     * The lines of the options chosen on the product page, for the product's own button: the
+     * price the cart would charge for them at this quantity, and the options in the name, as
+     * quoteLines() writes them. A one-time charge is no part of a unit's price, so it is a
+     * line of its own.
+     *
+     * Every kind of option can be quoted here. Of a file only its name is sent.
+     *
+     * @param array $product
+     * @param mixed $posted  the product form's `id` fields, as Zen Cart's own cart takes them
+     * @param int   $quantity
+     * @param string $onceWords what a one-time charge is called
+     *
+     * @return array|string|null null when there is nothing to choose or nothing was chosen, or
+     *                           the names of the options that still need an answer
+     */
+    public function chosenLines($product, $posted, $quantity, $onceWords = 'One-time charge')
+    {
+        $posted = is_array($posted) ? $posted : array();
+        $prefix = defined('TEXT_PREFIX') ? TEXT_PREFIX : 'txt_';
+        $words = array();
+        $missing = array();
+        $contents = array('qty' => (float) $quantity, 'attributes' => array());
+        foreach ($this->optionRows($product) as $option) {
+            $id = (int) $option['products_options_id'];
+            $type = (int) $option['products_options_type'];
+            $name = self::plain($option['products_options_name'], 255);
+            if ($type === (int) PRODUCTS_OPTIONS_TYPE_READONLY) {
+                continue;
+            }
+            $rows = $this->valueRows($product, $id);
+            if ($type === (int) PRODUCTS_OPTIONS_TYPE_TEXT || $type === (int) PRODUCTS_OPTIONS_TYPE_FILE) {
+                $text = isset($posted[$prefix . $id]) && is_scalar($posted[$prefix . $id]) ? trim((string) $posted[$prefix . $id]) : '';
+                if ($text !== '') {
+                    $contents['attributes'][$id] = (int) $rows->fields['options_values_id'];
+                    $contents['attributes_values'][$id] = $text;
+                    $words[] = $name . ': ' . self::cut($text, 200);
+                } elseif ((int) $rows->fields['attributes_required'] === 1) {
+                    $missing[] = $name;
+                }
+                continue;
+            }
+            $many = $type === (int) PRODUCTS_OPTIONS_TYPE_CHECKBOX;
+            $chosen = isset($posted[$id]) ? $posted[$id] : array();
+            if (is_array($chosen) !== $many && $chosen !== array()) {
+                $chosen = $many ? array($chosen) : array();
+            }
+            $chosen = array_map('intval', array_filter((array) $chosen, 'is_scalar'));
+            $known = array();
+            foreach ($rows as $row) {
+                // "Please choose" is a value too, one the store does not let be ordered.
+                if ((int) $row['attributes_display_only'] !== 1 && in_array((int) $row['options_values_id'], $chosen, true)) {
+                    $known[(int) $row['options_values_id']] = self::plain($row['products_options_values_name'], 255);
+                }
+            }
+            if (count($known) !== count(array_unique($chosen)) || (!$many && !$known)) {
+                $missing[] = $name;
+                continue;
+            }
+            foreach ($known as $valueId => $text) {
+                $contents['attributes'][$many ? $id . '_chk' . $valueId : $id] = $valueId;
+                $words[] = $name . ': ' . $text;
+            }
+        }
+        if ($missing) {
+            return implode(', ', $missing);
+        }
+        if (!$words) {
+            return null;
+        }
+        $row = $this->pricedRows(array(zen_get_uprid((int) $product['products_id'], $contents['attributes']) => $contents));
+        $name = self::plain($product['products_name'], 255) . ' (' . implode(', ', $words) . ')';
+        $lines = array(array(
+            'sku' => self::plain($product['products_model'], 128),
+            'name' => self::cut($name, 500),
+            'quantity' => $quantity,
+            'unitPrice' => round((float) $row[0]['final_price'], 4),
+        ));
+        $once = isset($row[0]['onetime_charges']) ? round((float) $row[0]['onetime_charges'], 4) : 0;
+        if ($once > 0) {
+            $lines[] = array(
+                'name' => self::cut($onceWords . ': ' . $name, 500),
+                'quantity' => 1,
+                'unitPrice' => $once,
+            );
+        }
+
+        return $lines;
+    }
+
+    /**
      * The posted `[{id, quantity}]` JSON as combination id => units. One line more than
      * allowed is kept, so the shopper can be told instead of losing some without a word.
      *
@@ -617,21 +707,11 @@ class TackOptionGrid
      */
     protected function optionsOf($product)
     {
-        global $db;
         $units = (float) $product['products_quantity_order_units'];
         if ($units !== floor($units)) {
             return null;
         }
-        $rows = $db->Execute(
-            "SELECT DISTINCT popt.products_options_id, popt.products_options_name, popt.products_options_sort_order, popt.products_options_type
-             FROM " . TABLE_PRODUCTS_OPTIONS . " popt
-             LEFT JOIN " . TABLE_PRODUCTS_ATTRIBUTES . " patrib ON (patrib.options_id = popt.products_options_id)
-             WHERE patrib.products_id = " . (int) $product['products_id'] . "
-             AND popt.language_id = " . (int) $_SESSION['languages_id'] .
-            (PRODUCTS_OPTIONS_SORT_ORDER == '0'
-                ? " ORDER BY LPAD(popt.products_options_sort_order,11,'0'), popt.products_options_name"
-                : " ORDER BY popt.products_options_name")
-        );
+        $rows = $this->optionRows($product);
         $axes = array();
         foreach ($rows as $row) {
             if (!in_array((int) $row['products_options_type'], array((int) PRODUCTS_OPTIONS_TYPE_SELECT, (int) PRODUCTS_OPTIONS_TYPE_RADIO), true)) {
@@ -643,16 +723,7 @@ class TackOptionGrid
         $qtyPrices = false;
         $count = 1;
         foreach ($axes as $i => $axis) {
-            $rows = $db->Execute(
-                "SELECT pov.products_options_values_id, pov.products_options_values_name, pa.*
-                 FROM " . TABLE_PRODUCTS_ATTRIBUTES . " pa
-                 LEFT JOIN " . TABLE_PRODUCTS_OPTIONS_VALUES . " pov ON (pa.options_values_id = pov.products_options_values_id AND pov.language_id = " . (int) $_SESSION['languages_id'] . ")
-                 WHERE pa.products_id = " . (int) $product['products_id'] . "
-                 AND pa.options_id = " . (int) $axis['id'] .
-                (PRODUCTS_OPTIONS_SORT_BY_PRICE == '1'
-                    ? " ORDER BY LPAD(pa.products_options_sort_order,11,'0'), pov.products_options_values_name"
-                    : " ORDER BY LPAD(pa.products_options_sort_order,11,'0'), pa.options_values_price")
-            );
+            $rows = $this->valueRows($product, $axis['id']);
             foreach ($rows as $row) {
                 if ((int) $row['attributes_display_only'] === 1) {
                     continue; // "Please choose": the store does not let it be ordered.
@@ -713,6 +784,40 @@ class TackOptionGrid
         }
 
         return array('options' => $sent, 'variants' => $variants, 'combinations' => $combinations, 'qtyPrices' => $qtyPrices);
+    }
+
+    /** The product's options, in the order of the product page. */
+    protected function optionRows($product)
+    {
+        global $db;
+
+        return $db->Execute(
+            "SELECT DISTINCT popt.products_options_id, popt.products_options_name, popt.products_options_sort_order, popt.products_options_type
+             FROM " . TABLE_PRODUCTS_OPTIONS . " popt
+             LEFT JOIN " . TABLE_PRODUCTS_ATTRIBUTES . " patrib ON (patrib.options_id = popt.products_options_id)
+             WHERE patrib.products_id = " . (int) $product['products_id'] . "
+             AND popt.language_id = " . (int) $_SESSION['languages_id'] .
+            (PRODUCTS_OPTIONS_SORT_ORDER == '0'
+                ? " ORDER BY LPAD(popt.products_options_sort_order,11,'0'), popt.products_options_name"
+                : " ORDER BY popt.products_options_name")
+        );
+    }
+
+    /** The values of one option, in the order of the product page. */
+    protected function valueRows($product, $optionId)
+    {
+        global $db;
+
+        return $db->Execute(
+            "SELECT pov.products_options_values_id, pov.products_options_values_name, pa.*
+             FROM " . TABLE_PRODUCTS_ATTRIBUTES . " pa
+             LEFT JOIN " . TABLE_PRODUCTS_OPTIONS_VALUES . " pov ON (pa.options_values_id = pov.products_options_values_id AND pov.language_id = " . (int) $_SESSION['languages_id'] . ")
+             WHERE pa.products_id = " . (int) $product['products_id'] . "
+             AND pa.options_id = " . (int) $optionId .
+            (PRODUCTS_OPTIONS_SORT_BY_PRICE == '1'
+                ? " ORDER BY LPAD(pa.products_options_sort_order,11,'0'), pov.products_options_values_name"
+                : " ORDER BY LPAD(pa.products_options_sort_order,11,'0'), pa.options_values_price")
+        );
     }
 
     /** @param array $option option id => value id */
@@ -1142,8 +1247,11 @@ class TackOptionGrid
     /** At most `$max` characters of plain text. Zen Cart prints names as HTML. */
     protected static function plain($text, $max)
     {
-        $text = trim(html_entity_decode(strip_tags((string) $text), ENT_QUOTES, 'UTF-8'));
+        return self::cut(trim(html_entity_decode(strip_tags((string) $text), ENT_QUOTES, 'UTF-8')), $max);
+    }
 
+    protected static function cut($text, $max)
+    {
         return function_exists('mb_substr') ? mb_substr($text, 0, $max, 'UTF-8') : substr($text, 0, $max);
     }
 

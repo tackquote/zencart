@@ -166,12 +166,22 @@ test('the quote form lists the grid\'s lines and sends them once', async () => {
   el.tackQuoteQuantity.parentElement = field;
   el.tackQuoteQuantity.value = '1';
   el.tackQuoteOpenBtn.attrs = { 'data-product-id': '7', 'data-ajax-url': '/quote', 'data-msg-success': 'Sent' };
+  const options = [
+    { name: 'id[5]', type: 'radio', value: '21', checked: true },
+    { name: 'id[5]', type: 'radio', value: '22', checked: false },
+    { name: 'id[3]', type: 'select-one', value: '11' },
+    { name: 'id[6][41]', type: 'checkbox', value: '41', checked: true },
+    { name: 'id[6][42]', type: 'checkbox', value: '42', checked: false },
+    { name: 'id[txt_7]', type: 'text', value: 'Hi' },
+    { name: 'id[txt_8]', type: 'file', value: 'C:\\fakepath\\logo.png', files: [{ name: 'logo.png' }] },
+    { name: 'id[9]', type: 'select-one', value: '91', disabled: true },
+  ];
   let ready;
   global.document = {
     addEventListener: (_, fn) => { ready = fn; },
     getElementById: (id) => el[id] || null,
     createElement: () => new El(),
-    querySelectorAll: () => [],
+    querySelectorAll: (what) => (what.includes('id[') ? options : []),
   };
   const sent = [];
   global.fetch = (_, options) => {
@@ -199,6 +209,13 @@ test('the quote form lists the grid\'s lines and sends them once', async () => {
   assert.equal(field.style.display, '');
   await press();
   assert.equal(sent[0].get('lines'), null);
+  assert.deepEqual([...sent[0]].filter(([name]) => name.startsWith('id[')), [
+    ['id[5]', '21'],
+    ['id[3]', '11'],
+    ['id[6][41]', '41'],
+    ['id[txt_7]', 'Hi'],
+    ['id[txt_8]', 'logo.png'],
+  ]);
   assert.equal(submit.disabled, false);
 
   form.open();
@@ -209,6 +226,7 @@ test('the quote form lists the grid\'s lines and sends them once', async () => {
   form.open();
   await press();
   assert.equal(sent[2].get('lines'), null);
+  assert.equal(sent[1].get('id[3]'), null);
 });
 
 test('the page gives the shared grid everything it calls', async () => {

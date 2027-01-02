@@ -86,6 +86,22 @@ if (isset($_POST['lines'])) {
     }
 }
 
+// The product's own button: the options the shopper chose. Zen Cart's product price and name
+// are those of the product without them.
+if ($gridItems === null) {
+    $chooser = function_exists('tack_quote_option_grid_service') ? tack_quote_option_grid_service() : null;
+    $chooserProduct = $chooser !== null ? $chooser->product($productId) : null;
+    $chosenItems = $chooserProduct !== null ? $chooser->chosenLines(
+        $chooserProduct,
+        isset($_POST['id']) ? $_POST['id'] : array(),
+        $quantity,
+        defined('TACK_QUOTE_TEXT_ONE_TIME') ? TACK_QUOTE_TEXT_ONE_TIME : 'One-time charge'
+    ) : null;
+    if (is_string($chosenItems)) {
+        tack_json_error(sprintf(defined('TACK_QUOTE_TEXT_CHOOSE') ? TACK_QUOTE_TEXT_CHOOSE : 'Choose or fill in on the product page first: %s.', $chosenItems), 422);
+    }
+}
+
 $apiUrl = defined('TACK_API_URL') ? TACK_API_URL : '';
 $apiKey = defined('TACK_API_KEY') ? TACK_API_KEY : '';
 
@@ -102,7 +118,7 @@ $payload = array(
     'buyerEmail' => $email,
     'note' => $note,
     'source' => 'zencart',
-    'lineItems' => $gridItems !== null ? $gridItems : array(
+    'lineItems' => $gridItems !== null ? $gridItems : (!empty($chosenItems) ? $chosenItems : array(
         array(
             'sku' => $productQuery->fields['products_model'],
             'name' => $productQuery->fields['products_name'],
@@ -110,7 +126,7 @@ $payload = array(
             'unitPrice' => (float) $productQuery->fields['products_price'],
             'externalProductId' => (string) $productId,
         ),
-    ),
+    )),
 );
 
 // products_price is stored in the store's DEFAULT currency, not the session currency, so
