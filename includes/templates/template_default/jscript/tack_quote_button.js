@@ -46,8 +46,9 @@
         quantityEl.parentElement.style.display = aboutGrid ? 'none' : '';
       }
       // As many as the shopper set beside "Add to Cart", until they change it in this form.
+      // Zen Cart's product form has the name cart_quantity too.
       if (quantityEl && !ownQuantity) {
-        var box = document.querySelectorAll('[name="cart_quantity"]')[0];
+        var box = document.querySelectorAll('input[name="cart_quantity"]')[0];
         var wanted = box ? parseInt(box.value, 10) : 0;
         if (wanted > 0) quantityEl.value = String(wanted);
       }

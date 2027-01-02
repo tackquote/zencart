@@ -183,9 +183,12 @@ test('the quote form lists the grid\'s lines and sends them once', async () => {
     addEventListener: (_, fn) => { ready = fn; },
     getElementById: (id) => el[id] || null,
     createElement: () => new El(),
-    querySelectorAll: (what) => (what.includes('id[') ? options : what === '[name="cart_quantity"]' ? [pageBox] : []),
+    querySelectorAll: (what) => (what.includes('id[') ? options
+      : what.endsWith('[name="cart_quantity"]') ? [pageForm, pageBox].filter((one) => one.tag.startsWith(what.split('[')[0])) : []),
   };
-  const pageBox = { value: '6' };
+  // Zen Cart's own product form has the same name as the quantity in it, and comes first.
+  const pageForm = { tag: 'form' };
+  const pageBox = { tag: 'input', value: '6' };
   let answer = { success: true };
   const sent = [];
   global.fetch = (_, options) => {

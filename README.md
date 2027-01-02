@@ -41,6 +41,8 @@ is claimed.
 >   `includes/languages/english/extra_definitions/tack_quote_form.php`.
 > - **A reused order number is told apart.** When the order of a quote was deleted and your database
 >   gave its number to another order within ten minutes, that order was taken for the quote's.
+> - **The quantity on the product page is used.** The quote form opens with the number beside
+>   "Add to Cart". It always opened with 1 in Zen Cart's own templates.
 >
 > To upgrade from 1.7.0, copy the files of the new zip over the old ones. There is no SQL to run.
 >
