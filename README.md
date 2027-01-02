@@ -605,8 +605,9 @@ Tests: `php tests/OptionGridTest.php` and `node tests/option-grid-browser.test.j
 - A one-time charge of an option is a quote line of its own.
 - Of an uploaded file only its name is in the quote. Ask the shopper for the file itself.
 - When every choice is from a list or radio buttons, TackQuote can name the options on the order it
-  places for the accepted quote. With ticked boxes, a text or a file it cannot, and it does not place
-  that order. The quote line's name has all of them, so add the order in your store yourself.
+  places for the accepted quote. With ticked boxes, a text or a file it cannot. That order can then
+  be placed without those options. TackQuote tells you when a required option is missing, but not
+  for optional ones, so compare the order with the quote: the line's name there has all of them.
 
 ## Known gaps / what is not automatic
 
