@@ -43,6 +43,8 @@ is claimed.
 >   gave its number to another order within ten minutes, that order was taken for the quote's.
 > - **The quantity on the product page is used.** The quote form opens with the number beside
 >   "Add to Cart". It always opened with 1 in Zen Cart's own templates.
+> - **Names with NULL in them.** An order at agreed prices with the word NULL in capitals in a name, a
+>   product or the email, such as "NULL MODEM CABLE", is placed. Before, it could not be written.
 >
 > To upgrade from 1.7.0, copy the files of the new zip over the old ones. There is no SQL to run.
 >

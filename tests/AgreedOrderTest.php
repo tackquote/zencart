@@ -29,6 +29,7 @@
  *   A21 placeLocked(): drop the LOWER(customers_email_address) condition -> "gave to another order".
  *   A22 keep(): always now() -> "changes the buyer's email".
  *   A23 placeLocked(): drop the 600 seconds branch -> "an order of version 1.7.0".
+ *   A24 literal(): bindVars(..., 'string') instead -> "with NULL in them".
  *   A20 capabilities(): list it without hasTable() -> "may not create the table".
  *
  * Run: php tests/AgreedOrderTest.php   (exit 0 = all passed)
@@ -131,9 +132,15 @@ class FakeDb
 
     public function bindVars($sql, $name, $value, $type)
     {
-        $bound = $type === 'string' ? "'" . addslashes($value) . "'" : (string) ($type === 'integer' ? (int) $value : (float) $value);
+        // As Zen Cart does it: a text with NULL in it is no text.
+        $bound = $type === 'string' ? (preg_match('/NULL/', $value) ? 'null' : "'" . addslashes($value) . "'") : (string) ($type === 'integer' ? (int) $value : (float) $value);
 
         return str_replace($name, $bound, $sql);
+    }
+
+    public function prepare_input($value)
+    {
+        return addslashes($value);
     }
 
     public function insert_ID()
@@ -393,6 +400,15 @@ try {
 $broken->now += 5000;
 list($status, $body) = place(array(), $broken);
 check('one that stopped before its number was kept is found, and no second one stays', $status === 201 && count($broken->rows('zc_orders')) === 1, $broken->rows('zc_orders'));
+
+$named = new FakeDb();
+$null = array('customer' => array('email' => 'NULL@example.com', 'firstName' => 'Ana', 'lastName' => 'NULL'), 'note' => 'NULL MODEM CABLE');
+list($status, $body) = place($null, $named);
+$row = $named->rows('zc_orders');
+check('texts with NULL in them are written as they are', $status === 201 && $row[0]['customers_name'] === 'Ana NULL' && $row[0]['customers_email_address'] === 'NULL@example.com', $row);
+$named->kept['tqo_0123456789abcdef01234567']['date_added'] = $named->tables['zc_orders'][$body['id']]['date_purchased'] - 60;
+list($status, $again) = place($null, $named);
+check('and an order of version 1.7.0 for such a buyer is found again', $status === 200 && $again['id'] === $body['id'], $again);
 
 $old = new FakeDb();
 list(, $body) = place(array(), $old);
