@@ -32,7 +32,13 @@ if (!function_exists('tack_quote_config_write')) {
         }
         $row = $db->Execute(
             "SELECT configuration_id FROM " . TABLE_CONFIGURATION
-            . " WHERE configuration_key = '" . zen_db_input((string) $key) . "' LIMIT 1"
+            . " WHERE configuration_key = '" . zen_db_input((string) $key) . "' LIMIT 1",
+            // Zen Cart answers a SELECT it has run before in this request from memory: a second
+            // write of the same new key would be a second INSERT.
+            false,
+            false,
+            0,
+            true
         );
         if ($row->EOF) {
             $db->Execute(

@@ -6,6 +6,8 @@ class ChoiceRows
     public static $rows = array();
     public static $made = false;
     public static $mayCreate = true;
+    /** The database's clock, in months. */
+    public static $month = 0;
 
     /** The rows a statement on that table answers, or null for any other statement. */
     public static function answer($sql)
@@ -29,7 +31,21 @@ class ChoiceRows
             return array();
         }
         if (preg_match("/^INSERT IGNORE INTO .*VALUES \('(\w{64})', (\d+), '(.*)', now\(\)\)$/s", $sql, $m)) {
-            self::$rows[count(self::$rows) + 1] = array('hash' => $m[1], 'products_id' => $m[2], 'choice' => stripslashes($m[3]));
+            self::$rows[self::$rows ? max(array_keys(self::$rows)) + 1 : 1] = array('month' => self::$month, 'hash' => $m[1], 'products_id' => $m[2], 'choice' => stripslashes($m[3]));
+
+            return array();
+        }
+        if (preg_match('/^UPDATE \w+ SET date_added = now\(\) WHERE choice_id = (\d+)$/', $sql, $m)) {
+            self::$rows[(int) $m[1]]['month'] = self::$month;
+
+            return array();
+        }
+        if (preg_match('/^DELETE FROM \w+ WHERE date_added < DATE_SUB\(now\(\), INTERVAL (\d+) MONTH\) LIMIT \d+$/', $sql, $m)) {
+            foreach (self::$rows as $id => $row) {
+                if ($row['month'] < self::$month - (int) $m[1]) {
+                    unset(self::$rows[$id]);
+                }
+            }
 
             return array();
         }

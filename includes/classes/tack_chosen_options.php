@@ -15,6 +15,8 @@ class TackChosenOptions
 {
     const TABLE = 'tackquote_choice';
     const MARK = '9999999999:';
+    /** The store cannot know which quotes are still open, so a choice is kept this long after its last quote. */
+    const KEEP_MONTHS = 24;
     const MAX_BYTES = 60000;
 
     /** A choice without anything in it: option id => value ids, text, or file name. */
@@ -39,13 +41,18 @@ class TackChosenOptions
         }
         $hash = hash('sha256', (int) $productId . ' ' . $json);
         $find = "SELECT choice_id FROM " . DB_PREFIX . self::TABLE . " WHERE hash = '" . $hash . "'";
-        $row = $db->Execute($find);
-        if ($row->EOF) {
+        // The last argument: Zen Cart answers the same SELECT again from memory, and would not see
+        // the row written in between.
+        $row = $db->Execute($find, false, false, 0, true);
+        if (!$row->EOF) {
+            $db->Execute("UPDATE " . DB_PREFIX . self::TABLE . " SET date_added = now() WHERE choice_id = " . (int) $row->fields['choice_id']);
+        } else {
+            $db->Execute("DELETE FROM " . DB_PREFIX . self::TABLE . " WHERE date_added < DATE_SUB(now(), INTERVAL " . self::KEEP_MONTHS . " MONTH) LIMIT 500");
             $db->Execute(
                 "INSERT IGNORE INTO " . DB_PREFIX . self::TABLE . " (hash, products_id, choice, date_added)
                  VALUES ('" . $hash . "', " . (int) $productId . ", '" . zen_db_input($json) . "', now())"
             );
-            $row = $db->Execute($find);
+            $row = $db->Execute($find, false, false, 0, true);
         }
 
         return $row->EOF ? '' : self::MARK . (int) $row->fields['choice_id'];
