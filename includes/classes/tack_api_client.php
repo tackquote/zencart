@@ -21,7 +21,7 @@ if (!defined('DIR_WS_INCLUDES') && !defined('TACK_QUOTE_STANDALONE_TEST')) {
 class TackApiClient
 {
     /** This module's version, sent in the User-Agent. Keep equal to tack-connector/index.php's `version`. */
-    const VERSION = '1.7.0';
+    const VERSION = '1.7.1';
 
     /** @var string */
     protected $baseUrl;
@@ -215,6 +215,7 @@ class TackApiClient
             $this->lastFailure = array(
                 'status' => $httpCode,
                 'code' => is_array($data) && isset($data['code']) && is_string($data['code']) ? $data['code'] : '',
+                'fields' => self::refusedFields($data),
             );
 
             return array('status' => $httpCode, 'data' => is_array($data) ? $data : array(), 'error' => $message);
@@ -223,6 +224,28 @@ class TackApiClient
         $this->lastFailure = null;
 
         return array('status' => $httpCode, 'data' => is_array($data) ? $data : array(), 'error' => null);
+    }
+
+    /**
+     * The fields an answer refuses, by their path in the request ("buyerEmail",
+     * "lineItems.0.name"). Such an answer has a list for a `message`, written for developers.
+     * An older TackQuote sends only that list, where each text starts with the path.
+     *
+     * @param mixed $data the decoded answer
+     *
+     * @return string[] empty when the message is a sentence written for people
+     */
+    private static function refusedFields($data)
+    {
+        $fields = array();
+        foreach (is_array($data) && isset($data['fields']) && is_array($data['fields']) ? $data['fields'] : array() as $field) {
+            $fields[] = is_array($field) && isset($field['field']) && is_string($field['field']) ? $field['field'] : '';
+        }
+        foreach (!$fields && is_array($data) && isset($data['message']) && is_array($data['message']) ? $data['message'] : array() as $text) {
+            $fields[] = is_string($text) ? (string) strtok($text, ' ') : '';
+        }
+
+        return $fields;
     }
 
     /**

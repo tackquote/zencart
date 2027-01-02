@@ -171,19 +171,34 @@ $tackGrid = $gridItems !== null ? $grid : $chooser;
 $result = $tackGrid !== null ? $tackGrid->sendQuote($client, $payload) : $client->createQuoteRequest($payload);
 
 if (is_string($result)) {
-    // Lane n10 G4: TackQuote's own message only for 400/422, where it names the field to
-    // fix; every other failure (no answer, 401, 403, 404, 5xx) is one fixed line, so a key
-    // or plan message never reaches a shopper. G5: a revoked key hides the button until a
-    // successful Test connection.
+    // The shopper reads the store's own words (shopperError()); what TackQuote wrote is for the
+    // store's log. G5: a revoked key hides the button until a successful Test connection.
     if (TackRegistrationForm::isKeyRevoked($client->lastFailure) && function_exists('tack_quote_mark_key_revoked')) {
         tack_quote_mark_key_revoked($apiKey);
     }
     $tackStatus = is_array($client->lastFailure) ? (int) $client->lastFailure['status'] : 0;
+    error_log('TackQuote: a quote request was not taken (HTTP ' . $tackStatus . '): ' . substr(preg_replace('/\s+/', ' ', $result), 0, 500));
+    // A store may still have the language file of an older version.
+    $tackSay = function ($name, $english) {
+        return defined($name) ? constant($name) : $english;
+    };
+    $tackDetails = $tackSay('TACK_QUOTE_TEXT_DETAILS', 'Details the store asks for');
     tack_json_error(
         TackRegistrationForm::shopperError(
             $client->lastFailure,
             $result,
-            defined('TACK_QUOTE_TEXT_UNAVAILABLE') ? TACK_QUOTE_TEXT_UNAVAILABLE : 'We could not send your quote request right now. Please try again later.'
+            array(
+                'unavailable' => $tackSay('TACK_QUOTE_TEXT_UNAVAILABLE', 'We could not send your quote request right now. Please try again later.'),
+                'email' => 'A valid email address is required.',
+                'check' => $tackSay('TACK_QUOTE_TEXT_CHECK', 'Please check these details. They may be missing, too long or not valid: %s.'),
+                'company_only' => $tackSay('TACK_QUOTE_TEXT_COMPANY_ONLY', 'This store sells to businesses only. Please contact the store to get a quote.'),
+                'work_email' => $tackSay('TACK_QUOTE_TEXT_WORK_EMAIL', 'Please use your company email address. Personal and temporary email addresses are not accepted here.'),
+                'labels' => array(
+                    'note' => $tackSay('TACK_QUOTE_TEXT_NOTE', 'Note'),
+                    'customFields' => $tackDetails,
+                    'company' => $tackDetails,
+                ),
+            )
         ),
         ($tackStatus === 400 || $tackStatus === 422) ? 422 : 502
     );
