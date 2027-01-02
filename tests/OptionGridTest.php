@@ -159,11 +159,21 @@ class Store
     }
 }
 
+require __DIR__ . '/query_cache.php';
+
 class DbStandIn
 {
+    use RemembersQueries;
+
     public $sql = array();
 
-    public function Execute($sql, $limit = false)
+    /** A change of the store is a later request. */
+    protected function request()
+    {
+        return md5(serialize(array(Store::$product, Store::$options, Store::$values, Store::$discounts)));
+    }
+
+    private function run($sql)
     {
         $this->sql[] = $sql;
         $kept = ChoiceRows::answer($sql);
@@ -363,9 +373,21 @@ $currencies = new CurrenciesStandIn();
 $api = new ScriptedApi(TACK_API_URL, TACK_API_KEY);
 class TestGrid extends TackOptionGrid
 {
+    /** Each question is a request of its own, unless a check says otherwise. */
+    public static $oneRequest = false;
+
     protected function keeper()
     {
         return new TestChoice();
+    }
+
+    protected function kept()
+    {
+        if (!self::$oneRequest) {
+            $this->written = null;
+        }
+
+        return parent::kept();
     }
 }
 $grid = new TestGrid($api, 'account');
@@ -375,7 +397,17 @@ $navyS = '3:11,5:21';
 $navyXl = '3:12,5:21';
 $redS = '3:11,5:22';
 
-if ($case === 'request') {
+if ($case === 'after-update') {
+    define('TACK_GRID_SUPPORT', json_encode(array('supported' => true, 'needs_key' => false, 'account' => substr(hash('sha256', 'account'), 0, 32), 'until' => time() + 3000)));
+    $api->capabilities = array('option_grid', 'store_line_ids');
+    $line = $grid->quoteLines($grid->product(7), array($navyXl => 1));
+    echo json_encode(array_intersect_key($line[0], array('storeProductId' => 1, 'storeOption' => 1))) . PHP_EOL;
+    exit(0);
+}
+if ($case === 'throttled') {
+    $_SESSION['tack_quote_sent'] = array_fill(0, 10, time());
+}
+if ($case === 'request' || $case === 'throttled') {
     // The real endpoint, with these stand-ins for application_top.php.
     $root = sys_get_temp_dir() . '/tack-request-test-' . getmypid();
     mkdir($root . '/includes', 0700, true);
@@ -649,6 +681,14 @@ define('TACK_GRID_SUPPORT', json_encode(array('until' => 1, 'supported' => true,
 $stays = $grid->isSupported();
 $kept = json_decode(Store::$config['TACK_GRID_SUPPORT'], true);
 check('no answer, and had one: it stays, asked again in half an hour', $stays && abs($kept['until'] - time() - 1800) < 5);
+TestGrid::$oneRequest = true;
+$pings = count($api->calls);
+$once = new TestGrid($api, 'a third key');
+$once->isSupported();
+$once->isSupported();
+$once->needsKey();
+check('asked once in a request, however often it is needed', count($api->calls) === $pings + 1, count($api->calls) - $pings);
+TestGrid::$oneRequest = false;
 $other = new TackOptionGrid($api, 'another key');
 check('but not for another key', !$other->isSupported());
 $api->capabilities = array('lifecycle');
@@ -695,6 +735,7 @@ class OlderTackQuote
 {
     public $lastFailure = null;
     public $status = 400;
+    public $says = 'lineItems.0.property storeProductId should not exist';
     public $calls = array();
 
     public function createQuoteRequest($payload)
@@ -702,12 +743,17 @@ class OlderTackQuote
         $this->calls[] = $payload;
         $this->lastFailure = isset($payload['lineItems'][0]['storeProductId']) ? array('status' => $this->status, 'code' => '') : null;
 
-        return $this->lastFailure === null ? array('id' => 'q-1') : 'property storeProductId should not exist';
+        return $this->lastFailure === null ? array('id' => 'q-1') : $this->says;
     }
 }
 $older = new OlderTackQuote();
 $older->status = 422;
 check('any other failure is sent once', is_string($grid->sendQuote($older, array('note' => 'n', 'lineItems' => $items))) && count($older->calls) === 1);
+$older = new OlderTackQuote();
+$older->says = 'firstName must be shorter than or equal to 100 characters';
+unset(Store::$config['TACK_GRID_SUPPORT']);
+check('a 400 about what the shopper typed is the answer, and is sent once', $grid->sendQuote($older, array('note' => 'n', 'lineItems' => $items)) === $older->says && count($older->calls) === 1);
+check('and no other shopper loses the store ids', !isset(Store::$config['TACK_GRID_SUPPORT']));
 $older = new OlderTackQuote();
 check('a TackQuote that no longer takes them gets the request without them', $grid->sendQuote($older, array('note' => 'n', 'lineItems' => $items)) === array('id' => 'q-1')
     && count($older->calls) === 2 && $older->calls[1]['note'] === 'n'
@@ -749,6 +795,16 @@ check('a ticked box or a text is kept in the store, and the line names it', $ids
 check('whole', json_decode(ChoiceRows::$rows[1]['choice'], true) === array('values' => array(5 => array(21), 3 => array(12)), 'texts' => array(), 'files' => array())
     && json_decode(ChoiceRows::$rows[2]['choice'], true)['texts'] === array(8 => "Bea's"), ChoiceRows::$rows);
 check('the same choice is kept once', $ids(array('3' => '12', 'txt_8' => "Bea's")) === '7|9999999999:2' && count(ChoiceRows::$rows) === 2);
+ChoiceRows::$month = 24;
+$ids(array('3' => '12', 'txt_8' => "Bea's"));
+$ids(array('3' => '12', 'txt_8' => 'later'));
+check('a kept choice stays two years, a quote can still be open', array_keys(ChoiceRows::$rows) === array(1, 2, 3));
+ChoiceRows::$month = 25;
+$ids(array('3' => '12', 'txt_8' => 'later still'));
+check('then it goes, unless it was quoted since', array_keys(ChoiceRows::$rows) === array(2, 3, 4), ChoiceRows::$rows);
+ChoiceRows::$month = 0;
+ChoiceRows::$rows = array_slice(ChoiceRows::$rows, 0, 2, true);
+ChoiceRows::$rows = array(1 => array('hash' => '') + reset(ChoiceRows::$rows), 2 => reset(ChoiceRows::$rows));
 check('a shopper cannot name a kept choice', $pick(array('9999999999' => '1')) === 'Size');
 Store::$options[8] = array('Artwork', '4');
 $ids(array('3' => '12', 'txt_8' => 'logo.pdf'));
@@ -791,6 +847,16 @@ Store::$values[3][0]['attributes_required'] = '1';
 check('a text that must be filled in', $pick(array('txt_3' => ' ')) === 'Engraving');
 Store::$options = array();
 check('a product without options goes as before', $pick(array()) === null);
+$_SESSION['tack_quote_sent'] = array(time() - 700, 'x');
+$may = array();
+for ($i = 0; $i < 12; $i++) {
+    $may[] = tack_quote_within_limit();
+}
+check('ten quote requests in ten minutes, and no more', $may === array_merge(array_fill(0, 10, true), array(false, false)) && count($_SESSION['tack_quote_sent']) === 10);
+$got = child('throttled');
+check('the shopper is told to wait', $got === array('success' => false, 'message' => 'Too many quote requests. Please wait a few minutes and try again.'), $got);
+$old = child('after-update');
+check('what 1.6.1 kept about TackQuote is asked again, at once', $old === array('storeProductId' => '7', 'storeOption' => '3:12,5:21'), $old);
 $got = child('request');
 check('the shopper is told what to choose', $got === array('success' => false, 'message' => 'Choose or fill in on the product page first: Size.'));
 

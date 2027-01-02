@@ -73,6 +73,9 @@ class TackOptionGrid
     /** @var string what the kept answers belong to: another address or key has others */
     protected $account;
 
+    /** @var string|null what this request kept: the constant still has what was kept before it */
+    protected $written = null;
+
     /**
      * @param TackApiClient $client
      * @param string        $account
@@ -125,13 +128,14 @@ class TackOptionGrid
      */
     private function support($again)
     {
-        $kept = defined('TACK_GRID_SUPPORT') ? json_decode((string) TACK_GRID_SUPPORT, true) : null;
-        if (!$again && is_array($kept) && isset($kept['account'], $kept['until'], $kept['supported'])
+        $kept = $this->kept();
+        // `store_ids` is not in what 1.6.1 kept: ask again, not an hour after the update.
+        if (!$again && is_array($kept) && isset($kept['account'], $kept['until'], $kept['supported'], $kept['store_ids'])
             && $kept['account'] === $this->account && (int) $kept['until'] > time()) {
             return array(
                 'supported' => $kept['supported'] === true,
                 'needs_key' => isset($kept['needs_key']) && $kept['needs_key'] === true,
-                'store_ids' => isset($kept['store_ids']) && $kept['store_ids'] === true,
+                'store_ids' => $kept['store_ids'] === true,
             );
         }
         $capabilities = $this->client->capabilities();
@@ -145,12 +149,27 @@ class TackOptionGrid
                 ? in_array(self::CAPABILITY_STORE_IDS, $capabilities, true)
                 : isset($kept['account'], $kept['store_ids']) && $kept['account'] === $this->account && $kept['store_ids'] === true,
         );
-        tack_quote_config_write('TACK_GRID_SUPPORT', (string) json_encode($support + array(
+        $this->keep($support + array(
             'account' => $this->account,
             'until' => time() + (is_array($capabilities) && $supported ? self::TTL_SUPPORTED : self::TTL_UNSUPPORTED),
-        )));
+        ));
 
         return $support;
+    }
+
+    /** @return array|null what support() kept last */
+    protected function kept()
+    {
+        $kept = $this->written !== null ? $this->written : (defined('TACK_GRID_SUPPORT') ? (string) TACK_GRID_SUPPORT : '');
+
+        return json_decode($kept, true);
+    }
+
+    /** @param array $support */
+    private function keep($support)
+    {
+        $this->written = (string) json_encode($support);
+        tack_quote_config_write('TACK_GRID_SUPPORT', $this->written);
     }
 
     /**
@@ -614,9 +633,9 @@ class TackOptionGrid
 
     /**
      * Send a quote request with quoteLines(). A TackQuote that no longer takes the store ids (an
-     * older release put back within the hour support() is kept) answers 400 for the whole request:
-     * nothing was created, so it is sent once more without them, and they stay out until the next
-     * ping.
+     * older release put back within the hour support() is kept) answers 400 for the whole request
+     * and names them: nothing was created, so it is sent once more without them, and they stay out
+     * until the next ping. A 400 about anything else is the shopper's to fix, and changes nothing.
      *
      * @param TackApiClient $client
      * @param array         $payload
@@ -632,12 +651,13 @@ class TackOptionGrid
             $known[] = $line;
         }
         $status = is_array($client->lastFailure) ? (int) $client->lastFailure['status'] : 0;
-        if (!is_string($result) || $status !== 400 || $known === $payload['lineItems']) {
+        if (!is_string($result) || $status !== 400 || $known === $payload['lineItems']
+            || preg_match('/\bstore(?:ProductId|Option)\b/', $result) !== 1) {
             return $result;
         }
-        $kept = defined('TACK_GRID_SUPPORT') ? json_decode((string) TACK_GRID_SUPPORT, true) : null;
+        $kept = $this->kept();
         if (is_array($kept)) {
-            tack_quote_config_write('TACK_GRID_SUPPORT', (string) json_encode(array('store_ids' => false) + $kept));
+            $this->keep(array('store_ids' => false) + $kept);
         }
 
         return $client->createQuoteRequest(array('lineItems' => $known) + $payload);

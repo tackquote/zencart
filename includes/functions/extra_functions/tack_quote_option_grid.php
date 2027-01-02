@@ -35,4 +35,25 @@ if (!function_exists('tack_quote_option_grid')) {
 
         return new TackOptionGrid(new TackApiClient($url, TACK_API_KEY), $url . '|' . TACK_API_KEY);
     }
+
+    /**
+     * May this visitor send another quote request? Ten in ten minutes, more than a person needs.
+     *
+     * @return bool
+     */
+    function tack_quote_within_limit()
+    {
+        $sent = isset($_SESSION['tack_quote_sent']) && is_array($_SESSION['tack_quote_sent']) ? $_SESSION['tack_quote_sent'] : array();
+        $now = time();
+        $sent = array_values(array_filter($sent, function ($at) use ($now) {
+            return is_int($at) && $now - $at < 600;
+        }));
+        $may = count($sent) < 10;
+        if ($may) {
+            $sent[] = $now;
+        }
+        $_SESSION['tack_quote_sent'] = $sent;
+
+        return $may;
+    }
 }

@@ -56,6 +56,11 @@ if (!$productId) {
     tack_json_error('No product to quote.', 400);
 }
 
+// Before anything is read or kept for this request.
+if (function_exists('tack_quote_within_limit') && !tack_quote_within_limit()) {
+    tack_json_error(defined('TACK_QUOTE_TEXT_THROTTLED') ? TACK_QUOTE_TEXT_THROTTLED : 'Too many quote requests. Please wait a few minutes and try again.', 429);
+}
+
 // Load the product being quoted using Zen Cart's own products table + query
 // pattern (TABLE_PRODUCTS / TABLE_PRODUCTS_DESCRIPTION constants and the
 // bootstrapped $db object are both provided by application_top.php).
@@ -98,6 +103,10 @@ if ($gridItems === null) {
         defined('TACK_QUOTE_TEXT_ONE_TIME') ? TACK_QUOTE_TEXT_ONE_TIME : 'One-time charge'
     ) : null;
     if (is_string($chosenItems)) {
+        // Nothing was kept or sent: does not count.
+        if (!empty($_SESSION['tack_quote_sent'])) {
+            array_pop($_SESSION['tack_quote_sent']);
+        }
         tack_json_error(sprintf(defined('TACK_QUOTE_TEXT_CHOOSE') ? TACK_QUOTE_TEXT_CHOOSE : 'Choose or fill in on the product page first: %s.', $chosenItems), 422);
     }
 }
