@@ -45,7 +45,7 @@ is claimed.
 > - **Is the order paid?** A new setting, *Order statuses that mean the order is paid*, tells TackQuote
 >   when to mark the quote of an order paid (see [the order feed](#the-connector-routes)).
 > - The quote form starts with the quantity the shopper set on the product page, and shows only the
->   newest message.
+>   newest message. It takes ten requests from one visitor in ten minutes.
 > - Long option names in the grid wrap instead of being cut, on a phone too. Small text in the grid can
 >   be read on gray pages, and its message no longer touches the buttons or hides behind others.
 >
@@ -499,6 +499,11 @@ options as the size and color grid does (`<option id>:<value id>`), and can be l
   `200`, `"replayed": true` and the order already placed, with `"cancelled": true` when the
   order has a status named Canceled, Refunded, Voided or the like. An order deleted in the store
   is refused (`order_deleted`), not placed again. `zc_install/uninstall.sql` leaves the table.
+- **What it does not do.** Zen Cart takes no stock for such an order and sends the buyer no email.
+  Lower the stock yourself if you count it here, and tell the buyer about the order; a later status
+  update in the admin can email them as usual. Payment is not taken either: it is as agreed on the quote.
+- An order that stopped halfway has the status 0 and a payment method that starts with
+  `TackQuote tqo_`. The next request removes it and writes the order again, so there is one order.
 - `billingAddress` and `shippingAddress` (`firstName, lastName, company, street, street2, city,
   region, postcode, country, phone`, country as its ISO code) are written to the order when the
   quote has them. What the quote does not have stays blank. A part longer than its column is cut
@@ -512,8 +517,11 @@ options as the size and color grid does (`<option id>:<value id>`), and can be l
 - A product with an option that could not be placed, or that the quote does not name, is still
   placed, and its line is in `optionsMissing`; TackQuote tells the seller to choose it.
   `optionsMissingNames` has the names of those options for each line, optional ones too.
-- `zc_install/uninstall.sql` leaves `tackquote_choice`, because open quotes point to it. It can hold
-  text that shoppers typed.
+- `zc_install/uninstall.sql` leaves `tackquote_choice`, because open quotes point to it.
+- **Privacy.** `tackquote_choice` can hold text that shoppers typed and the names of their files, but
+  not who they are. The store cannot know which quotes are still open, so a row is deleted 24 months
+  after it was last part of a quote request, when a new one is kept. An order placed after that names
+  the options as missing. To remove a text sooner, delete its row in the database.
 
 ### `POST /tack-connector/orders`
 
@@ -537,7 +545,8 @@ using `$db->bindVars()` for every non-integer value and `(int)` casts elsewhere.
   rejected.
 - Unknown or disabled product ids **reject the whole order** rather than placing
   a short one; an unknown currency is refused rather than defaulted.
-- The order lands on `DEFAULT_ORDERS_STATUS_ID` with `customer_notified = 0`.
+- The order lands on `DEFAULT_ORDERS_STATUS_ID` with `customer_notified = 0`. No stock is taken and
+  no email is sent.
 - It is attached to an existing customer account when the email matches exactly;
   **no account is created** (guest order, `customers_id = 0`, otherwise).
 - **No tax and no shipping** are calculated: there is no address to resolve a
