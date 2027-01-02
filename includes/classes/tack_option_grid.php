@@ -28,6 +28,8 @@ if (!defined('TACK_QUOTE_STANDALONE_TEST') && !defined('IS_ADMIN_FLAG')) {
     exit('Direct access not allowed.');
 }
 
+require_once __DIR__ . '/tack_chosen_options.php';
+
 class TackOptionGrid
 {
     const CAPABILITY = 'option_grid';
@@ -484,6 +486,7 @@ class TackOptionGrid
         $words = array();
         $missing = array();
         $single = true;
+        $choice = TackChosenOptions::NOTHING;
         $contents = array('qty' => (float) $quantity, 'attributes' => array());
         foreach ($this->optionRows($product) as $option) {
             $id = (int) $option['products_options_id'];
@@ -499,6 +502,7 @@ class TackOptionGrid
                     $single = false;
                     $contents['attributes'][$id] = (int) $rows->fields['options_values_id'];
                     $contents['attributes_values'][$id] = $text;
+                    $choice[$type === (int) PRODUCTS_OPTIONS_TYPE_FILE ? 'files' : 'texts'][$id] = $text;
                     $words[] = $name . ': ' . self::cut($text, 200);
                 } elseif ((int) $rows->fields['attributes_required'] === 1) {
                     $missing[] = $name;
@@ -523,6 +527,9 @@ class TackOptionGrid
                 continue;
             }
             $single = $single && !($many && $known);
+            if ($known) {
+                $choice['values'][$id] = array_keys($known);
+            }
             foreach ($known as $valueId => $text) {
                 $contents['attributes'][$many ? $id . '_chk' . $valueId : $id] = $valueId;
                 $words[] = $name . ': ' . $text;
@@ -536,18 +543,12 @@ class TackOptionGrid
         }
         $row = $this->pricedRows(array(zen_get_uprid((int) $product['products_id'], $contents['attributes']) => $contents));
         $name = self::plain($product['products_name'], 255) . ' (' . implode(', ', $words) . ')';
-        // Only single choices can be named for the order of the quote. With a text, a file or ticked
-        // boxes a person must place it, so the line names nothing rather than half of it.
-        $option = $single ? self::idOf($contents['attributes']) : '';
-        $support = preg_match(self::ID, $option) === 1 ? $this->support(false) : array('store_ids' => false);
         $lines = array(array(
             'sku' => self::plain($product['products_model'], 128),
             'name' => self::cut($name, 500),
             'quantity' => $quantity,
             'unitPrice' => round((float) $row[0]['final_price'], 4),
-        ) + ($support['store_ids']
-            ? array('storeProductId' => (string) (int) $product['products_id'], 'storeOption' => $option)
-            : array()));
+        ) + $this->storeIds($product, $single ? self::idOf($contents['attributes']) : '', $choice));
         $once = isset($row[0]['onetime_charges']) ? round((float) $row[0]['onetime_charges'], 4) : 0;
         if ($once > 0) {
             $lines[] = array(
@@ -558,6 +559,57 @@ class TackOptionGrid
         }
 
         return $lines;
+    }
+
+    /**
+     * The product and the chosen options as this store's own ids, for the order of the quote.
+     * Select and radio choices are named themselves; any other choice, and none, is kept in
+     * the store and named by its row.
+     *
+     * @param array  $product
+     * @param string $option  a combination id, or '' for another choice
+     * @param array  $choice  as TackChosenOptions keeps it
+     *
+     * @return array
+     */
+    private function storeIds($product, $option, $choice)
+    {
+        $support = $this->support(false);
+        if (!$support['store_ids']) {
+            return array();
+        }
+        $productId = (int) $product['products_id'];
+        if (preg_match(self::ID, $option) !== 1) {
+            $keeper = $this->keeper();
+            $option = $keeper->keep($productId, $choice);
+        }
+
+        return array('storeProductId' => (string) $productId) + ($option !== '' ? array('storeOption' => $option) : array());
+    }
+
+    /** @return TackChosenOptions */
+    protected function keeper()
+    {
+        return new TackChosenOptions();
+    }
+
+    /**
+     * For the line of the product itself: that it has options and none was chosen. Without this
+     * its order would ask the seller. Nothing for a product without options.
+     *
+     * @param array $product
+     *
+     * @return array
+     */
+    public function nothingChosen($product)
+    {
+        foreach ($this->optionRows($product) as $option) {
+            if ((int) $option['products_options_type'] !== (int) PRODUCTS_OPTIONS_TYPE_READONLY) {
+                return $this->storeIds($product, '', TackChosenOptions::NOTHING);
+            }
+        }
+
+        return array();
     }
 
     /**

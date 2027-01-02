@@ -192,5 +192,13 @@ check('an older store: the button setting shows its choices and keeps the saved 
 check('an older store: nobody else\'s setting is touched', $patched['OTHER'] === array('x', $choices, null));
 check('an older store: the grid settings are added once', $patched['TACK_OPTION_GRID'] === array('false', null, $choices));
 
+// The paid statuses: empty on a new store and after the patch, and what was chosen stays.
+$field = array('', 'tack_quote_cfg_order_status_names', 'tack_quote_cfg_order_statuses(');
+check('a new store: no status means paid', $new['TACK_PAID_ORDER_STATUSES'] === $field);
+$patched = settingsAfter(array('upgrade_paid_statuses.sql', 'upgrade_paid_statuses.sql'), array('OTHER' => array('x', null)));
+check('an older store gets the same empty setting, once', $patched['TACK_PAID_ORDER_STATUSES'] === $field);
+$kept = settingsAfter(array('upgrade_paid_statuses.sql'), array('TACK_PAID_ORDER_STATUSES' => array('5', null)));
+check('and keeps what was chosen', $kept['TACK_PAID_ORDER_STATUSES'][0] === '5');
+
 echo 'passed: ' . $passed . ', failed: ' . count($failures) . PHP_EOL;
 exit(empty($failures) ? 0 : 1);

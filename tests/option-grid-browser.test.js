@@ -11,6 +11,8 @@
  *   J6 dress(): do not pass --tq-good, --tq-bad and --tq-warn on.
  *   J7 border(): answer null always (no lines around the boxes on a mid-gray page).
  *   J8 dress(): write over a theme's own --tq-input-border.
+ *   J9 tack_quote_button.js: take the page's quantity over the shopper's own, or never.
+ *   J10 tack_quote_button.js: only hide the message before, not remove it.
  *
  * Run: node tests/option-grid-browser.test.js   (exit 0 = all passed)
  */
@@ -181,12 +183,14 @@ test('the quote form lists the grid\'s lines and sends them once', async () => {
     addEventListener: (_, fn) => { ready = fn; },
     getElementById: (id) => el[id] || null,
     createElement: () => new El(),
-    querySelectorAll: (what) => (what.includes('id[') ? options : []),
+    querySelectorAll: (what) => (what.includes('id[') ? options : what === '[name="cart_quantity"]' ? [pageBox] : []),
   };
+  const pageBox = { value: '6' };
+  let answer = { success: true };
   const sent = [];
   global.fetch = (_, options) => {
     sent.push(new URLSearchParams(options.body));
-    return Promise.resolve({ ok: true, json: () => Promise.resolve({ success: true }) });
+    return answer ? Promise.resolve({ ok: true, json: () => Promise.resolve(answer) }) : Promise.reject(new Error('offline'));
   };
   require(js('tack_quote_button.js'));
   ready();
@@ -227,6 +231,27 @@ test('the quote form lists the grid\'s lines and sends them once', async () => {
   await press();
   assert.equal(sent[2].get('lines'), null);
   assert.equal(sent[1].get('id[3]'), null);
+
+  // The form follows the page's quantity until the shopper types one in it.
+  assert.equal(sent[0].get('quantity'), '6');
+  pageBox.value = '9';
+  el.tackQuoteOpenBtn.on.click();
+  assert.equal(el.tackQuoteQuantity.value, '9');
+  el.tackQuoteQuantity.value = '3';
+  el.tackQuoteQuantity.on.input();
+  el.tackQuoteOpenBtn.on.click();
+  assert.equal(el.tackQuoteQuantity.value, '3');
+
+  // Only the newest message is in the page.
+  const shown = () => ['Error', 'Success'].map((id) => [el[`tackQuote${id}`].text, el[`tackQuote${id}`].style.display]);
+  await press();
+  assert.deepEqual(shown(), [['', 'none'], ['Quote request sent. Check your email for a link to the quote.', 'block']]);
+  answer = { success: false, message: 'Email missing' };
+  await press();
+  assert.deepEqual(shown(), [['Email missing', 'block'], ['', 'none']]);
+  answer = null;
+  await press();
+  assert.deepEqual(shown(), [['Could not reach TackQuote. Please try again.', 'block'], ['', 'none']]);
 });
 
 test('the page gives the shared grid everything it calls', async () => {

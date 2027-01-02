@@ -22,6 +22,8 @@
  * written here as it writes them (includes/classes/order.php `create()` and
  * `create_add_products()` in v1.5.8a and v2.1.0). Like `POST /orders` it takes no stock.
  */
+require_once __DIR__ . '/tack_chosen_options.php';
+
 class TackAgreedOrder
 {
     /** What the discovery document lists when this route is here. */
@@ -33,7 +35,10 @@ class TackAgreedOrder
     /** TackQuote's own reference for one order of one quote. Never shown to a shopper. */
     const REFERENCE = '/^tqo_[0-9a-f]{24}$/D';
     const AMOUNT = '/^\d{1,11}(?:\.\d{1,4})?$/D';
-    /** `<option id>:<value id>`, comma joined, as the option grid names a combination. */
+    /**
+     * `<option id>:<value id>`, comma joined, as the option grid names a combination, or one
+     * pair that names a choice kept in this store (TackChosenOptions).
+     */
     const OPTION = '/^[1-9]\d{0,9}:[1-9]\d{0,9}(?:,[1-9]\d{0,9}:[1-9]\d{0,9}){0,9}$/D';
 
     /**
@@ -158,7 +163,11 @@ class TackAgreedOrder
         }
         if ($status !== null) {
             if ($placed || (int) $status > 0) {
-                return array(200, $this->answer($id, $languageId, true));
+                // The first answer may never have arrived, and with it what the seller has to finish.
+                $products = $this->products($order['lines'], $languageId);
+                $missing = isset($products['error']) ? array() : self::missing($products);
+
+                return array(200, $this->answer($id, $languageId, true, array(), $missing));
             }
             // Ours and never finished: the status is set last, in write(). Zen Cart's order
             // tables are MyISAM on many stores, so there is no transaction to undo it.
@@ -357,7 +366,7 @@ class TackAgreedOrder
         $options = array();
         $displayed = array();
         $rows = $db->Execute(
-            "SELECT pa.products_id, pa.options_id, pa.options_values_id, pa.attributes_display_only,
+            "SELECT pa.products_id, pa.options_id, pa.options_values_id, pa.attributes_display_only, pa.attributes_required,
                     popt.products_options_name, popt.products_options_type, pov.products_options_values_name
              FROM " . TABLE_PRODUCTS_ATTRIBUTES . " pa
              INNER JOIN " . TABLE_PRODUCTS_OPTIONS . " popt
@@ -367,11 +376,21 @@ class TackAgreedOrder
              WHERE pa.products_id IN (" . $ids . ")"
         );
         $choices = array((int) PRODUCTS_OPTIONS_TYPE_SELECT, (int) PRODUCTS_OPTIONS_TYPE_RADIO);
+        $texts = array((int) PRODUCTS_OPTIONS_TYPE_TEXT, (int) PRODUCTS_OPTIONS_TYPE_FILE);
         while (!$rows->EOF) {
             $row = $rows->fields;
-            // Only dropdown and radio options are a choice the grid can name.
-            if (in_array((int) $row['products_options_type'], $choices, true)) {
+            $type = (int) $row['products_options_type'];
+            if ($type !== (int) PRODUCTS_OPTIONS_TYPE_READONLY) {
+                $written = in_array($type, $texts, true);
                 $options[(int) $row['products_id']][(int) $row['options_id']]['name'] = (string) $row['products_options_name'];
+                $options[(int) $row['products_id']][(int) $row['options_id']]['type'] = $type;
+                // As chosenLines() asks the shopper: one of a list always, a text when the store says so.
+                $options[(int) $row['products_id']][(int) $row['options_id']]['required'] = in_array($type, $choices, true)
+                    || ($written && (int) $row['attributes_required'] === 1);
+                if ($written) {
+                    $rows->MoveNext();
+                    continue;
+                }
                 if ((int) $row['attributes_display_only'] !== 1) {
                     $options[(int) $row['products_id']][(int) $row['options_id']]['values'][(int) $row['options_values_id']] = (string) $row['products_options_values_name'];
                 } else {
@@ -382,6 +401,7 @@ class TackAgreedOrder
         }
 
         $out = array();
+        $keeper = $this->keeper();
         foreach ($lines as $i => $line) {
             $id = $line['productId'];
             if (!isset($catalog[$id])) {
@@ -392,29 +412,94 @@ class TackAgreedOrder
             }
             $own = isset($options[$id]) ? $options[$id] : array();
             $chosen = array();
-            foreach ($line['option'] === '' ? array() : explode(',', $line['option']) as $pair) {
-                list($optionId, $valueId) = array_map('intval', explode(':', $pair));
+            $pairs = array();
+            $kept = TackChosenOptions::NOTHING;
+            $said = $line['option'] !== '';
+            if (TackChosenOptions::isKept($line['option'])) {
+                $found = $keeper->find($line['option'], $id);
+                $said = $found !== null;
+                $kept = $said ? $found : $kept;
+                foreach ($kept['values'] as $optionId => $valueIds) {
+                    foreach ($valueIds as $valueId) {
+                        $pairs[] = array((int) $optionId, (int) $valueId);
+                    }
+                }
+            } elseif ($said) {
+                foreach (explode(',', $line['option']) as $pair) {
+                    $pairs[] = array_map('intval', explode(':', $pair));
+                }
+            }
+            $answered = array();
+            foreach ($pairs as $pair) {
+                list($optionId, $valueId) = $pair;
                 if (isset($displayed[$id][$optionId . ':' . $valueId])) {
                     return self::refuse('option_display_only', 'Line ' . ($i + 1) . ': the chosen option is set to display only.', $i);
                 }
-                if (isset($chosen[$optionId])) {
+                $many = isset($own[$optionId]) && $own[$optionId]['type'] === (int) PRODUCTS_OPTIONS_TYPE_CHECKBOX;
+                // As the cart writes them: every ticked box is a row of its own.
+                $key = $many ? $optionId . '_chk' . $valueId : $optionId;
+                if (isset($chosen[$key])) {
                     return self::refuse('option_twice', 'Line ' . ($i + 1) . ': one option has two values.', $i);
                 }
                 if (!isset($own[$optionId]['values'][$valueId])) {
                     return self::refuse('unknown_option', 'Line ' . ($i + 1) . ': the chosen option is no longer in this store.', $i);
                 }
-                $chosen[$optionId] = array('name' => $own[$optionId]['name'], 'valueId' => $valueId, 'value' => $own[$optionId]['values'][$valueId]);
+                $answered[$optionId] = true;
+                $chosen[$key] = array('optionId' => $optionId, 'name' => $own[$optionId]['name'], 'valueId' => $valueId, 'value' => $own[$optionId]['values'][$valueId]);
+            }
+            foreach ($kept['texts'] as $optionId => $text) {
+                if (!isset($own[$optionId]) || $own[$optionId]['type'] !== (int) PRODUCTS_OPTIONS_TYPE_TEXT) {
+                    return self::refuse('unknown_option', 'Line ' . ($i + 1) . ': the chosen option is no longer in this store.', $i);
+                }
+                $answered[$optionId] = true;
+                $chosen[(defined('TEXT_PREFIX') ? TEXT_PREFIX : 'txt_') . $optionId] = array(
+                    'optionId' => (int) $optionId, 'name' => $own[$optionId]['name'], 'valueId' => 0, 'value' => self::shopperText($text),
+                );
+            }
+            $missing = array();
+            foreach ($own as $optionId => $option) {
+                // Of a file the quote has the name only, and a line that does not say what was
+                // chosen may lack an option that is not required too.
+                if (!isset($answered[$optionId]) && (!$said || isset($kept['files'][$optionId]) || $option['required'])) {
+                    $missing[] = $option['name'];
+                }
             }
             $out[] = array(
                 'row' => $catalog[$id],
                 'chosen' => $chosen,
                 // A person can agree the options in words. The price is right, so the line is
                 // placed and named for the seller to finish.
-                'incomplete' => count(array_diff_key($own, $chosen)) > 0,
+                'missing' => $missing,
             );
         }
 
         return $out;
+    }
+
+    /** @return TackChosenOptions */
+    protected function keeper()
+    {
+        return new TackChosenOptions();
+    }
+
+    /**
+     * @param array $products products()
+     *
+     * @return array line => the names of the options that are not on the order
+     */
+    private static function missing($products)
+    {
+        return array_filter(array_column($products, 'missing'));
+    }
+
+    /** A shopper's text as the store's own cart keeps it (zen_sanitize_string()). */
+    private static function shopperText($text)
+    {
+        $text = str_replace(array('<', '>'), '_', (string) $text);
+        // A database without utf8mb4 refuses these, and the order with them.
+        return defined('DB_CHARSET') && DB_CHARSET !== 'utf8mb4'
+            ? (string) preg_replace('/[\x{10000}-\x{10FFFF}]/u', '?', $text)
+            : $text;
     }
 
     /**
@@ -458,7 +543,6 @@ class TackAgreedOrder
         $id = (int) $db->insert_ID();
         $this->keep($order['reference'], $id, 0);
 
-        $incomplete = array();
         foreach ($order['lines'] as $i => $line) {
             $row = $products[$i]['row'];
             $chosen = $products[$i]['chosen'];
@@ -478,20 +562,17 @@ class TackAgreedOrder
                 'products_prid' => $prid,
             ));
             $lineId = (int) $db->insert_ID();
-            foreach ($chosen as $optionId => $choice) {
+            foreach ($chosen as $choice) {
                 // No price of its own: the agreed unit price already has the option in it.
                 $this->insert(TABLE_ORDERS_PRODUCTS_ATTRIBUTES, array(
                     'orders_id' => $id,
                     'orders_products_id' => $lineId,
                     'products_options' => self::cut($choice['name'], 32),
                     'products_options_values' => $choice['value'],
-                    'products_options_id' => $optionId,
+                    'products_options_id' => $choice['optionId'],
                     'products_options_values_id' => $choice['valueId'],
                     'products_prid' => $prid,
                 ));
-            }
-            if ($products[$i]['incomplete']) {
-                $incomplete[] = $i;
             }
         }
 
@@ -531,7 +612,7 @@ class TackAgreedOrder
         $db->Execute("UPDATE " . TABLE_ORDERS . " SET orders_status = " . $statusId . " WHERE orders_id = " . $id);
         $this->keep($order['reference'], $id, 1);
 
-        return $this->answer($id, $languageId, false, $money['rounded'], $incomplete);
+        return $this->answer($id, $languageId, false, $money['rounded'], self::missing($products));
     }
 
     /**
@@ -541,11 +622,11 @@ class TackAgreedOrder
      * @param int   $languageId
      * @param bool  $replayed
      * @param array $rounded    lines the admin shows at another line total
-     * @param array $incomplete lines whose product still needs an option chosen
+     * @param array $missing    line => the names of the options that are not on the order
      *
      * @return array
      */
-    private function answer($id, $languageId, $replayed, $rounded = array(), $incomplete = array())
+    private function answer($id, $languageId, $replayed, $rounded = array(), $missing = array())
     {
         global $db;
 
@@ -567,7 +648,8 @@ class TackAgreedOrder
             'currency' => (string) $row->fields['currency'],
             'replayed' => (bool) $replayed,
             'roundedLines' => $rounded,
-            'optionsMissing' => $incomplete,
+            'optionsMissing' => array_keys($missing),
+            'optionsMissingNames' => (object) $missing,
             'cancelled' => $this->isCancelled((int) $row->fields['orders_status']),
         );
     }

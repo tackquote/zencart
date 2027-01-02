@@ -125,7 +125,7 @@ $payload = array(
             'quantity' => $quantity,
             'unitPrice' => (float) $productQuery->fields['products_price'],
             'externalProductId' => (string) $productId,
-        ),
+        ) + ($chooserProduct !== null ? $chooser->nothingChosen($chooserProduct) : array()),
     )),
 );
 
@@ -158,7 +158,7 @@ if (function_exists('tack_quote_registration_policy')) {
     }
 }
 
-$tackGrid = $gridItems !== null ? $grid : (!empty($chosenItems) ? $chooser : null);
+$tackGrid = $gridItems !== null ? $grid : $chooser;
 $result = $tackGrid !== null ? $tackGrid->sendQuote($client, $payload) : $client->createQuoteRequest($payload);
 
 if (is_string($result)) {

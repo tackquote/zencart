@@ -38,9 +38,16 @@ foreach (array('ORDERS', 'ORDERS_PRODUCTS', 'ORDERS_PRODUCTS_ATTRIBUTES', 'ORDER
 define('DB_PREFIX', 'zc_');
 define('PRODUCTS_OPTIONS_TYPE_SELECT', 0);
 define('PRODUCTS_OPTIONS_TYPE_RADIO', '2');
+define('PRODUCTS_OPTIONS_TYPE_TEXT', '1');
+define('PRODUCTS_OPTIONS_TYPE_CHECKBOX', '3');
+define('PRODUCTS_OPTIONS_TYPE_FILE', '4');
+define('PRODUCTS_OPTIONS_TYPE_READONLY', '5');
+define('TEXT_PREFIX', 'txt_');
+function zen_db_input($value) { return addslashes($value); }
 define('DEFAULT_ORDERS_STATUS_ID', '1');
 define('DEFAULT_LANGUAGE', 'en');
 require __DIR__ . '/../includes/classes/tack_agreed_order.php';
+require __DIR__ . '/choice_rows.php';
 
 $passed = 0;
 $failures = array();
@@ -80,6 +87,11 @@ class FakeRows
 /** The real class, with the one statement that goes around `$db->Execute()` stood in for. */
 class TestOrder extends TackAgreedOrder
 {
+    protected function keeper()
+    {
+        return new TestChoice();
+    }
+
     protected function createTable($sql)
     {
         global $db;
@@ -90,6 +102,7 @@ class TestOrder extends TackAgreedOrder
 class FakeDb
 {
     public $ownTable = false;
+    public $messageRequired = 0;
     public $mayCreate = true;
     /** reference => array(orders_id, placed) */
     public $kept = array();
@@ -127,6 +140,10 @@ class FakeDb
     {
         if ($this->failOn !== '' && strpos($sql, $this->failOn) !== false) {
             throw new RuntimeException('database stopped');
+        }
+        $kept = ChoiceRows::answer($sql);
+        if ($kept !== null) {
+            return new FakeRows($kept);
         }
         if (preg_match('/^INSERT INTO (\w+) \(([^)]*)\) VALUES \((.*)\)$/s', $sql, $m)) {
             preg_match_all("/'((?:[^'\\\\]|\\\\.)*)'|([^,\s']+)/s", $m[3], $v, PREG_SET_ORDER);
@@ -201,7 +218,7 @@ class FakeDb
             return new FakeRows($rows);
         }
         if (strpos($sql, 'FROM zc_products_attributes pa') !== false) {
-            $row = array('products_id' => 8, 'attributes_display_only' => 0);
+            $row = array('products_id' => 8, 'attributes_display_only' => 0, 'attributes_required' => 0);
 
             return new FakeRows(array(
                 $row + array('options_id' => 1, 'options_values_id' => 11, 'products_options_name' => 'Size', 'products_options_type' => 0, 'products_options_values_name' => 'Large'),
@@ -209,7 +226,11 @@ class FakeDb
                 array('attributes_display_only' => 1) + $row + array('options_id' => 1, 'options_values_id' => 12, 'products_options_name' => 'Size', 'products_options_type' => 0, 'products_options_values_name' => 'Small'),
                 $row + array('options_id' => 1, 'options_values_id' => 13, 'products_options_name' => 'Size', 'products_options_type' => 0, 'products_options_values_name' => 'Medium'),
                 // A gift message: text, not a choice.
-                $row + array('options_id' => 3, 'options_values_id' => 0, 'products_options_name' => 'Message', 'products_options_type' => 1, 'products_options_values_name' => 'TEXT'),
+                array('attributes_required' => $this->messageRequired) + $row + array('options_id' => 3, 'options_values_id' => 0, 'products_options_name' => 'Message', 'products_options_type' => 1, 'products_options_values_name' => 'TEXT'),
+                $row + array('options_id' => 4, 'options_values_id' => 41, 'products_options_name' => 'Extras', 'products_options_type' => 3, 'products_options_values_name' => 'Gift box'),
+                $row + array('options_id' => 4, 'options_values_id' => 42, 'products_options_name' => 'Extras', 'products_options_type' => 3, 'products_options_values_name' => 'Ribbon'),
+                $row + array('options_id' => 5, 'options_values_id' => 0, 'products_options_name' => 'Artwork', 'products_options_type' => 4, 'products_options_values_name' => 'TEXT'),
+                $row + array('options_id' => 6, 'options_values_id' => 61, 'products_options_name' => 'Care', 'products_options_type' => 5, 'products_options_values_name' => 'Wash cold'),
             ));
         }
         if (preg_match('/WHERE o\.orders_id = (\d+)/', $sql, $m)) {
@@ -346,6 +367,47 @@ refused('refuses a reference that is not ours', array('reference' => "x' OR 1=1"
 
 list($status, $body) = place(two(array('productId' => 8)));
 check('a line without its option is placed and named', $status === 201 && $body['optionsMissing'] === array(1), $body);
+check('every option a shopper can answer may be what was agreed', (array) $body['optionsMissingNames'] === array(1 => array('Size', 'Color', 'Message', 'Extras', 'Artwork')), $body);
+
+/** An order of product 8 with this choice kept for it. */
+function choice($kept, $fake = null, $productId = 8)
+{
+    global $db;
+    $db = $fake === null ? new FakeDb() : $fake;
+    $keeper = new TestChoice();
+    $option = $keeper->keep($productId, $kept + TackChosenOptions::NOTHING);
+
+    return place(two(array('productId' => 8, 'option' => $option)), $db);
+}
+$both = array(1 => array(11), 2 => array(21));
+list($status, $body) = choice(array('values' => $both + array(4 => array(41, 42)), 'texts' => array(3 => "Bea's \"<b>\"")));
+$rows = $db->rows('zc_orders_products_attributes');
+check('ticked boxes and a text are on the order as the cart writes them', $status === 201 && $body['optionsMissing'] === array()
+    && array_column($rows, 'products_options_values') === array('Large', 'Red', 'Gift box', 'Ribbon', "Bea's \"_b_\"")
+    && array_column($rows, 'products_options_id') === array('1', '2', '4', '4', '3')
+    && array_column($rows, 'products_options_values_id') === array('11', '21', '41', '42', '0'), array($body, $rows));
+$store = new FakeDb();
+list($status, $body) = choice(array('values' => $both, 'files' => array(5 => 'logo.pdf')), $store);
+check('a file is named for the seller', $status === 201 && $body['optionsMissing'] === array(1) && (array) $body['optionsMissingNames'] === array(1 => array('Artwork')), $body);
+list($status, $body) = choice(array('values' => $both, 'files' => array(5 => 'logo.pdf')), $store);
+check('also when the request is sent again', $status === 200 && $body['optionsMissing'] === array(1) && (array) $body['optionsMissingNames'] === array(1 => array('Artwork')), $body);
+list($status, $body) = choice(array('values' => $both));
+check('options left out on purpose are no warning', $status === 201 && $body['optionsMissing'] === array(), $body);
+$store = new FakeDb();
+$store->messageRequired = 1;
+list($status, $body) = choice(array('values' => $both), $store);
+check('a text the store asks for is', (array) $body['optionsMissingNames'] === array(1 => array('Message')), $body);
+list($status, $body) = choice(array('values' => $both), null, 7);
+check('a choice made for another product says nothing', $body['optionsMissing'] === array(1) && count($body['optionsMissingNames']->{1}) === 5, $body);
+list($status, $body) = place(two(array('productId' => 8, 'option' => '9999999999:77777')));
+check('nor does one that is gone', $status === 201 && count($body['optionsMissingNames']->{1}) === 5, $body);
+list($status, $body) = choice(array('values' => $both, 'texts' => array(33 => 'x')));
+check('a kept text whose option is gone is refused', $status === 422 && $body['code'] === 'unknown_option' && $body['line'] === 1 && !$db->rows('zc_orders'), array($status, $body));
+list($status, $body) = choice(array('values' => $both, 'texts' => array(5 => 'x')));
+check('so is one whose option takes a file now', $status === 422 && $body['code'] === 'unknown_option', array($status, $body));
+ChoiceRows::$made = false;
+list($status, $body) = place(two(array('productId' => 8, 'option' => '9999999999:1')));
+check('a store without the table still places the order, and says so', $status === 201 && $body['optionsMissing'] === array(1), $body);
 
 list($status, $body) = place(array('currency' => 'EUR'));
 $order = $db->rows('zc_orders');
@@ -372,6 +434,7 @@ mkdir($store . '/tack-connector', 0777, true);
 mkdir($store . '/includes/classes', 0777, true);
 copy(__DIR__ . '/../tack-connector/index.php', $store . '/tack-connector/index.php');
 copy(__DIR__ . '/../includes/classes/tack_agreed_order.php', $store . '/includes/classes/tack_agreed_order.php');
+copy(__DIR__ . '/../includes/classes/tack_chosen_options.php', $store . '/includes/classes/tack_chosen_options.php');
 file_put_contents($store . '/includes/application_top.php', '<?php
 define("DIR_FS_CATALOG", ' . var_export($store . '/', true) . ');
 define("TACK_CONNECTOR_TOKEN", "store-token");
@@ -403,10 +466,10 @@ list($status, $body) = connector('POST', 'priced-orders', 'store-token');
 check('the route reaches the order code', $status === 400 && $body['code'] === 'invalid_body', array($status, $body));
 list($status, $body) = connector('GET', 'priced-orders', 'store-token');
 check('the route is POST only', $status === 405, array($status, $body));
-unlink($store . '/includes/classes/tack_agreed_order.php');
+unlink($store . '/includes/classes/tack_chosen_options.php');
 list($status, $body) = connector('GET', '', 'store-token');
 check('a store without the class does not offer the route', $status === 200 && $body['capabilities'] === array(), array($status, $body));
-foreach (array('/run.php', '/includes/application_top.php', '/tack-connector/index.php') as $file) {
+foreach (array('/includes/classes/tack_agreed_order.php', '/run.php', '/includes/application_top.php', '/tack-connector/index.php') as $file) {
     unlink($store . $file);
 }
 foreach (array('/includes/classes', '/includes', '/tack-connector', '') as $dir) {

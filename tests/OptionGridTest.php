@@ -166,6 +166,10 @@ class DbStandIn
     public function Execute($sql, $limit = false)
     {
         $this->sql[] = $sql;
+        $kept = ChoiceRows::answer($sql);
+        if ($kept !== null) {
+            return new ZenRows($kept);
+        }
         if (strpos($sql, TABLE_PRODUCTS_DISCOUNT_QUANTITY) !== false) {
             return new ZenRows(array_filter(Store::$discounts, function ($row) {
                 return $row['discount_qty'] > 1;
@@ -280,6 +284,8 @@ function tack_quote_key_revoked() { return !empty(Store::$config['revoked']); }
 
 require __DIR__ . '/../includes/classes/tack_api_client.php';
 require __DIR__ . '/../includes/classes/tack_option_grid.php';
+require __DIR__ . '/choice_rows.php';
+define('DB_PREFIX', 'zc_');
 require __DIR__ . '/../includes/functions/extra_functions/tack_quote_option_grid.php';
 
 class ScriptedApi extends TackApiClient
@@ -355,7 +361,14 @@ register_shutdown_function(function () {
 $db = new DbStandIn();
 $currencies = new CurrenciesStandIn();
 $api = new ScriptedApi(TACK_API_URL, TACK_API_KEY);
-$grid = new TackOptionGrid($api, 'account');
+class TestGrid extends TackOptionGrid
+{
+    protected function keeper()
+    {
+        return new TestChoice();
+    }
+}
+$grid = new TestGrid($api, 'account');
 Store::reset();
 
 $navyS = '3:11,5:21';
@@ -395,7 +408,7 @@ if ($case !== '') {
 
 echo 'The shared grid' . PHP_EOL;
 $shared = file_get_contents(__DIR__ . '/../includes/templates/template_default/jscript/shared/tack_option_grid.js');
-check('is the same file as in TackQuote', hash('sha256', $shared) === 'f48e556fd5da493c888830579825a0fd0bdd10774066ccad7d07488d03093517');
+check('is the same file as in TackQuote', hash('sha256', $shared) === 'a0ca72f042a1ba00f5c6c2509b7284047933db645749f546473c0dade7d3203f');
 preg_match_all("/tackquote\.widget\.([a-z_]+)/", $shared, $m);
 $used = array_unique($m[1]);
 check('every sentence it can show is written here', $used && !array_diff($used, array_keys(TackOptionGrid::words())));
@@ -731,7 +744,27 @@ $ids = function ($posted) use ($pick) {
     return isset($line[0]['storeProductId']) ? $line[0]['storeProductId'] . '|' . $line[0]['storeOption'] : 'none of ' . count($line);
 };
 check('a radio choice is named, and a text left empty changes nothing', $ids(array('3' => '12', 'txt_8' => ' ')) === '7|3:12');
-check('a ticked box or a text is not named, nor is the rest of its line', $ids(array('3' => '12', '5' => array('21' => '21'))) === 'none of 1' && $ids(array('3' => '12', 'txt_8' => 'AB')) === 'none of 1');
+check('and needs nothing kept', ChoiceRows::$rows === array());
+check('a ticked box or a text is kept in the store, and the line names it', $ids(array('3' => '12', '5' => array('21' => '21'))) === '7|9999999999:1' && $ids(array('3' => '12', 'txt_8' => "Bea's")) === '7|9999999999:2');
+check('whole', json_decode(ChoiceRows::$rows[1]['choice'], true) === array('values' => array(5 => array(21), 3 => array(12)), 'texts' => array(), 'files' => array())
+    && json_decode(ChoiceRows::$rows[2]['choice'], true)['texts'] === array(8 => "Bea's"), ChoiceRows::$rows);
+check('the same choice is kept once', $ids(array('3' => '12', 'txt_8' => "Bea's")) === '7|9999999999:2' && count(ChoiceRows::$rows) === 2);
+check('a shopper cannot name a kept choice', $pick(array('9999999999' => '1')) === 'Size');
+Store::$options[8] = array('Artwork', '4');
+$ids(array('3' => '12', 'txt_8' => 'logo.pdf'));
+check('a file is kept as a file', json_decode(ChoiceRows::$rows[3]['choice'], true)['files'] === array(8 => 'logo.pdf'));
+Store::$options = array(8 => array('Engraving', '1'));
+check('a product whose options were all left out says so', $pick(array()) === null && $grid->nothingChosen($grid->product(7)) === array('storeProductId' => '7', 'storeOption' => '9999999999:4')
+    && json_decode(ChoiceRows::$rows[4]['choice'], true) === TackChosenOptions::NOTHING);
+ChoiceRows::$made = ChoiceRows::$mayCreate = false;
+$line = $pick(array('txt_8' => 'AB'));
+check('when it cannot be kept the quote still goes, and its order will ask', $line[0]['storeProductId'] === '7' && !isset($line[0]['storeOption']));
+Store::$options = array(8 => array('Care', '5'));
+check('one without options says nothing', $grid->nothingChosen($grid->product(7)) === array());
+Store::$options = array(8 => array('Engraving', '1'));
+$api->capabilities = array('option_grid');
+check('nor does one for an older TackQuote', $grid->nothingChosen($grid->product(7)) === array());
+check('the request uses it', strpos($endpoint, '+ ($chooserProduct !== null ? $chooser->nothingChosen($chooserProduct) : array())') !== false && strpos($endpoint, '$tackGrid = $gridItems !== null ? $grid : $chooser;') !== false);
 $api->capabilities = array('lifecycle', 'option_grid');
 Store::reset();
 Store::$discounts = array(array('discount_qty' => '10', 'discount_price' => '8.0000'));

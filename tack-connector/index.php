@@ -54,7 +54,8 @@ require 'includes/application_top.php';
 // Copied in with the rest of the module. A store that updated only this folder does not have
 // it, and the discovery document then does not offer the route.
 $tackConnectorPlacer = null;
-if (is_file(DIR_FS_CATALOG . 'includes/classes/tack_agreed_order.php')) {
+if (is_file(DIR_FS_CATALOG . 'includes/classes/tack_agreed_order.php')
+    && is_file(DIR_FS_CATALOG . 'includes/classes/tack_chosen_options.php')) {
     require_once DIR_FS_CATALOG . 'includes/classes/tack_agreed_order.php';
     $tackConnectorPlacer = new TackAgreedOrder();
 }
@@ -348,6 +349,32 @@ if ($tackConnectorResource === 'priced-orders' && $tackConnectorPlacer !== null)
 tack_connector_fail(404, 'unknown_route', 'No such connector route: ' . $tackConnectorPath);
 
 /**
+ * The statuses the seller chose as "paid" that the store still has; none when nothing is chosen.
+ *
+ * @return int[]
+ */
+function tack_connector_paid_statuses()
+{
+    global $db;
+
+    $chosen = defined('TACK_PAID_ORDER_STATUSES')
+        ? array_filter(array_map('intval', preg_split('/[^0-9]+/', (string) TACK_PAID_ORDER_STATUSES, -1, PREG_SPLIT_NO_EMPTY)))
+        : array();
+    $ids = array();
+
+    if ($chosen) {
+        $result = $db->Execute("SELECT DISTINCT orders_status_id FROM " . TABLE_ORDERS_STATUS
+            . " WHERE orders_status_id IN (" . implode(',', $chosen) . ")");
+        while (!$result->EOF) {
+            $ids[] = (int) $result->fields['orders_status_id'];
+            $result->MoveNext();
+        }
+    }
+
+    return $ids;
+}
+
+/**
  * GET /orders[/{id}]
  *
  * Ordered by orders_id ASC. Ascending is deliberate: TackQuote walks pages
@@ -392,6 +419,7 @@ function tack_connector_orders_get($orderId, $languageId)
 
     $result = $db->Execute($sql);
 
+    $paidStatuses = tack_connector_paid_statuses();
     $orders = array();
     $rates = array();
     $ids = array();
@@ -416,10 +444,18 @@ function tack_connector_orders_get($orderId, $languageId)
             'status'      => (string) $result->fields['orders_status_name'],
             'total'       => number_format((float) $result->fields['order_total'] * $rate, 4, '.', ''),
             'currency'    => (string) $result->fields['currency'],
+            // The rate as stored. Without a usable one the amounts above are still in the store's
+            // own currency (1.0 is used), and TackQuote has to be able to see that.
+            'base_currency'  => defined('DEFAULT_CURRENCY') ? (string) DEFAULT_CURRENCY : '',
+            'currency_value' => isset($result->fields['currency_value']) ? (string) $result->fields['currency_value'] : null,
             'orderedAt'   => tack_connector_iso8601($result->fields['date_purchased']),
             'note'        => '',
             'lineItems'   => array(),
         );
+        // Left out while the seller has chosen no status: TackQuote then goes by the name.
+        if ($paidStatuses) {
+            $orders[$id]['paid'] = in_array((int) $result->fields['orders_status'], $paidStatuses, true);
+        }
 
         $result->MoveNext();
     }
