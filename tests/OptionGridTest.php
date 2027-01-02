@@ -853,6 +853,34 @@ for ($i = 0; $i < 32; $i++) {
     $may[] = tack_quote_within_limit();
 }
 check('30 quote requests in ten minutes, and no more', $may === array_merge(array_fill(0, 30, true), array(false, false)) && count($_SESSION['tack_quote_sent']) === 30);
+/** Requests that each start a session of their own. */
+function strangers($address, $count)
+{
+    $_SERVER['REMOTE_ADDR'] = $address;
+    $may = 0;
+    for ($i = 0; $i < $count; $i++) {
+        $_SESSION['tack_quote_sent'] = array();
+        $may += tack_quote_within_limit() ? 1 : 0;
+    }
+
+    return $may;
+}
+$sentFile = DIR_FS_SQL_CACHE . '/tack_quote_sent.json';
+check('a script without the session cookie stops at 120', strangers('8.8.8.8', 125) === 120);
+check('another address is another visitor', strangers('8.8.4.4', 2) === 2);
+check('an IPv6 network is one visitor', strangers('2606:4700::1', 100) + strangers('2606:4700::2', 30) === 120);
+check('the store\'s own proxy is not one visitor', strangers('127.0.0.1', 130) + strangers('10.0.0.5', 130) === 260);
+$keptText = file_get_contents($sentFile);
+check('no address is kept as it is, nor a plain hash', strpos($keptText, '8.8.') === false && strpos($keptText, hash('sha256', inet_pton('8.8.8.8'))) === false && count(json_decode($keptText, true)) === 3);
+file_put_contents($sentFile, json_encode(array_map(function ($one) {
+    return array('until' => time()) + $one;
+}, json_decode($keptText, true))));
+check('after ten minutes it starts again, and the others are gone', strangers('8.8.8.8', 1) === 1 && count(json_decode(file_get_contents($sentFile), true)) === 1);
+unlink($sentFile);
+mkdir($sentFile);
+check('a folder that cannot be written refuses nobody', strangers('8.8.8.8', 125) === 125);
+rmdir($sentFile);
+unset($_SERVER['REMOTE_ADDR']);
 $got = child('throttled');
 check('the shopper is told to wait', $got === array('success' => false, 'message' => 'You have sent many quote requests in a short time. What you filled in is still here. Please wait a few minutes and send it again.'), $got);
 $old = child('after-update');

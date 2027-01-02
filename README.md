@@ -45,8 +45,10 @@ is claimed.
 > - **Is the order paid?** A new setting, *Order statuses that mean the order is paid*, tells TackQuote
 >   when to mark the quote of an order paid (see [the order feed](#the-connector-routes)).
 > - The quote form starts with the quantity the shopper set on the product page, and shows only the
->   newest message. It takes 30 requests from one visitor in ten minutes; after that it asks
->   to wait, and keeps what was filled in.
+>   newest message. It takes 30 requests from one visitor in ten minutes, and 120 from one
+>   internet address; after that it asks to wait, and keeps what was filled in. Addresses are kept
+>   only as a keyed hash in the store's cache folder, and dropped by the first request after the
+>   ten minutes.
 > - Long option names in the grid wrap instead of being cut, on a phone too. Small text in the grid can
 >   be read on gray pages, and its message no longer touches the buttons or hides behind others.
 >
