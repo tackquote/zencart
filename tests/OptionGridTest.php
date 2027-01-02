@@ -609,7 +609,7 @@ $got = data('grid');
 check('TackQuote away: the old layout stays in use, and is asked for once', $got['status'] === 'ok' && grids() === $before + 1);
 $api->capabilities = null;
 check('no answer, and never had a grid: none', !$grid->isSupported());
-define('TACK_GRID_SUPPORT', json_encode(array('until' => 1, 'supported' => true) + json_decode(Store::$config['TACK_GRID_SUPPORT'], true)));
+define('TACK_GRID_SUPPORT', json_encode(array('until' => 1, 'supported' => true, 'store_ids' => true) + json_decode(Store::$config['TACK_GRID_SUPPORT'], true)));
 $stays = $grid->isSupported();
 $kept = json_decode(Store::$config['TACK_GRID_SUPPORT'], true);
 check('no answer, and had one: it stays, asked again in half an hour', $stays && abs($kept['until'] - time() - 1800) < 5);
