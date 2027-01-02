@@ -158,7 +158,8 @@ if (function_exists('tack_quote_registration_policy')) {
     }
 }
 
-$result = $client->createQuoteRequest($payload);
+$tackGrid = $gridItems !== null ? $grid : (!empty($chosenItems) ? $chooser : null);
+$result = $tackGrid !== null ? $tackGrid->sendQuote($client, $payload) : $client->createQuoteRequest($payload);
 
 if (is_string($result)) {
     // Lane n10 G4: TackQuote's own message only for 400/422, where it names the field to

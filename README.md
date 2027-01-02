@@ -33,6 +33,21 @@ built by `bash scripts/package.sh` (writes `dist/tack-zencart.zip`).
 This repository is build/source only. No Zen Cart plugin-directory listing
 is claimed.
 
+> **New in 1.7.0 (2027-01-02).**
+>
+> - **Orders at the agreed prices.** An accepted quote that TackQuote turns into an order here has
+>   the prices, options, discount, shipping and tax the buyer accepted, and is placed once.
+> - **The quote button asks for what the shopper chose.** The chosen options are in the name of the
+>   quote line, at the price your cart would charge for them. Before, the quote had the product's own
+>   name and base price. If an option still has to be chosen, the shopper is told which.
+> - Long option names in the grid wrap instead of being cut, and the grid's message no longer hides
+>   behind other buttons on the page.
+>
+> To upgrade, copy the files of the new zip over the old ones, and copy `tpl_tack_quote_button.php`
+> to your own template again if it has a copy. `includes/classes/tack_agreed_order.php` is new. No
+> SQL patch is needed. Details: [the connector routes](#the-connector-routes) and
+> [the quote button](#the-quote-button-and-a-products-options).
+>
 > **New in 1.6.1 (2027-01-02).** Messages, order limits and quantity boxes of the size and color
 > grid can now be read on gray page backgrounds. White, light and dark pages look as before.
 >
@@ -201,6 +216,7 @@ tack-zencart/
         ├── classes/tack_api_client.php                         API client (cURL)
         ├── classes/tack_connect.php                            Connect with TackQuote (1.3.0)
         ├── classes/tack_general_forms.php                      1.4.0: General form link rules + frame
+        ├── classes/tack_agreed_order.php                       Orders at the prices of an accepted quote
         ├── classes/tack_option_grid.php                        Size and color grid
         ├── functions/extra_functions/tack_quote_option_grid.php  Size and color grid: is it on?
         ├── functions/extra_functions/tack_quote_general_forms.php  1.4.0: tack_quote_general_form()
@@ -432,7 +448,48 @@ leaving a stale product live.
 - `note` is the first status-history comment, if any.
 - `orderedAt` is ISO-8601 with an offset, not a bare MySQL `DATETIME`.
 
+### `POST /tack-connector/priced-orders`
+
+The order of an accepted quote, with everything the buyer accepted. TackQuote uses it when
+`GET /tack-connector/` lists the capability `priced_orders`; an older connector gets
+`POST /orders`, as before.
+
+```json
+{ "reference": "tqo_0123456789abcdef01234567",
+  "customer": { "email": "buyer@acme.com", "firstName": "Bea", "lastName": "Buyer" },
+  "currency": "EUR", "note": "TackQuote Q-000123",
+  "lines": [ { "productId": 7, "option": "5:50,6:60", "quantity": 10, "unitPrice": "17.9910", "lineTotal": "179.91" } ],
+  "discount": "5.00", "charges": "0.00", "shipping": "12.00", "tax": "8.00", "total": "194.91" }
+```
+
+Amounts are text in the order's currency, and prices are without tax. `option` names the chosen
+options as the size and color grid does (`<option id>:<value id>`), and can be left out.
+
+- The options are written to `orders_products_attributes`. Their price is 0 there, because the
+  agreed unit price already holds it.
+- **Never at another total.** The unit price times the quantity must be the line total, and the
+  lines, discount, charges, shipping and tax must add up to the total, in the currency's own
+  decimals. If not, nothing is written and the answer names the line:
+  `{ "error": "…", "code": "line_total_mismatch", "line": 0 }`.
+- **Sent twice, placed once.** The `reference` and its order are kept in the module's own table
+  `tackquote_order` (with the store's table prefix). The module makes it on first use; if the
+  database user may not create tables, `priced_orders` is not listed. A second request answers
+  `200`, `"replayed": true` and the order already placed, with `"cancelled": true` when the
+  order has a status named Canceled, Refunded, Voided or the like. An order deleted in the store
+  is refused (`order_deleted`), not placed again. `zc_install/uninstall.sql` leaves the table.
+- `billingAddress` and `shippingAddress` (`firstName, lastName, company, street, street2, city,
+  region, postcode, country, phone`, country as its ISO code) are written to the order when the
+  quote has them. What the quote does not have stays blank. A part longer than its column is cut
+  there, and the whole address is in the order's first comment.
+- The discount, other charges, shipping and tax are `orders_total` rows.
+- `roundedLines` lists lines that the Zen Cart admin shows with a rounded unit price. It rounds
+  the price before it multiplies. The order total is the agreed one.
+- A product whose option the quote does not name is still placed, and its line is in
+  `optionsMissing`; TackQuote tells the seller to choose it.
+
 ### `POST /tack-connector/orders`
+
+The request an older TackQuote sends, and the one for an order without agreed totals.
 
 ```json
 { "customer": { "email": "buyer@acme.com", "firstName": "Bea", "lastName": "Buyer" },
@@ -537,7 +594,7 @@ and its name in capitals in your language's `extra_definitions` folder, for exam
 
 Tests: `php tests/OptionGridTest.php` and `node tests/option-grid-browser.test.js`.
 
-## The quote button and a product's options (next release)
+## The quote button and a product's options
 
 - The button asks for the options the shopper chose, at the price your cart would charge for them
   and that quantity, with the options in the name of the quote line. Before, the quote had the
@@ -547,6 +604,9 @@ Tests: `php tests/OptionGridTest.php` and `node tests/option-grid-browser.test.j
   `extra_definitions` folder.
 - A one-time charge of an option is a quote line of its own.
 - Of an uploaded file only its name is in the quote. Ask the shopper for the file itself.
+- When every choice is from a list or radio buttons, TackQuote can name the options on the order it
+  places for the accepted quote. With ticked boxes, a text or a file it cannot, and it does not place
+  that order. The quote line's name has all of them, so add the order in your store yourself.
 
 ## Known gaps / what is not automatic
 
@@ -568,8 +628,8 @@ Tests: `php tests/OptionGridTest.php` and `node tests/option-grid-browser.test.j
   connector half with
   `curl -H "Authorization: Bearer <token>" {store}/tack-connector/` or
   TackQuote's own Test connection.
-- **Order options/attributes** are not carried by `POST /orders`; simple product
-  lines only. Nothing is written to `orders_products_attributes`.
+- **Order options/attributes** are carried by `POST /priced-orders` only, never by
+  `POST /orders`.
 - **No outbound webhook.** `ZenCartService.importPluginOrder` /
   `POST /v1/integrations/zencart/order-sync` exist on the TackQuote side for
   parity with the WooCommerce plugin, but nothing in this module calls them —

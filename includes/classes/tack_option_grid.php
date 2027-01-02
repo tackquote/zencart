@@ -35,6 +35,9 @@ class TackOptionGrid
     /** Listed instead of CAPABILITY when only the API key is in the way: it lacks `storefront:read`. */
     const CAPABILITY_NEEDS_KEY = 'option_grid_needs_key';
 
+    /** A quote line may name its product and options (see quoteLines()). */
+    const CAPABILITY_STORE_IDS = 'store_line_ids';
+
     /** The route's own bounds. */
     const MIN_VARIANTS = 2;
     const MAX_VARIANTS = 500;
@@ -116,7 +119,7 @@ class TackOptionGrid
     /**
      * @param bool $again
      *
-     * @return array supported, needs_key: both true or false
+     * @return array supported, needs_key, store_ids: each true or false
      */
     private function support($again)
     {
@@ -126,6 +129,7 @@ class TackOptionGrid
             return array(
                 'supported' => $kept['supported'] === true,
                 'needs_key' => isset($kept['needs_key']) && $kept['needs_key'] === true,
+                'store_ids' => isset($kept['store_ids']) && $kept['store_ids'] === true,
             );
         }
         $capabilities = $this->client->capabilities();
@@ -135,6 +139,9 @@ class TackOptionGrid
         $support = array(
             'supported' => $supported,
             'needs_key' => !$supported && is_array($capabilities) && in_array(self::CAPABILITY_NEEDS_KEY, $capabilities, true),
+            'store_ids' => is_array($capabilities)
+                ? in_array(self::CAPABILITY_STORE_IDS, $capabilities, true)
+                : isset($kept['account'], $kept['store_ids']) && $kept['account'] === $this->account && $kept['store_ids'] === true,
         );
         tack_quote_config_write('TACK_GRID_SUPPORT', (string) json_encode($support + array(
             'account' => $this->account,
@@ -422,7 +429,9 @@ class TackOptionGrid
      * in the store's default currency (as the single product request sends).
      *
      * No `externalProductId`: TackQuote would take the line for the product itself and
-     * write this line's name and price over the synced one.
+     * write this line's name and price over the synced one. `storeProductId` and
+     * `storeOption` name it for the order of the quote, and only when TackQuote lists the
+     * capability: an older one refuses a field it does not know, and the request with it.
      *
      * @param array $product
      * @param array $lines combination id => units
@@ -436,6 +445,7 @@ class TackOptionGrid
             return null;
         }
         $prices = $this->pricesOf($product, $lines, $options['combinations'], array());
+        $support = $this->support(false);
         $out = array();
         foreach ($lines as $id => $quantity) {
             $out[] = array(
@@ -443,7 +453,9 @@ class TackOptionGrid
                 'name' => self::plain($product['products_name'] . ' (' . $options['combinations'][$id]['name'] . ')', 500),
                 'quantity' => $quantity,
                 'unitPrice' => round($prices[$id], 4),
-            );
+            ) + ($support['store_ids']
+                ? array('storeProductId' => (string) (int) $product['products_id'], 'storeOption' => (string) $id)
+                : array());
         }
 
         return $out;
@@ -471,6 +483,7 @@ class TackOptionGrid
         $prefix = defined('TEXT_PREFIX') ? TEXT_PREFIX : 'txt_';
         $words = array();
         $missing = array();
+        $single = true;
         $contents = array('qty' => (float) $quantity, 'attributes' => array());
         foreach ($this->optionRows($product) as $option) {
             $id = (int) $option['products_options_id'];
@@ -483,6 +496,7 @@ class TackOptionGrid
             if ($type === (int) PRODUCTS_OPTIONS_TYPE_TEXT || $type === (int) PRODUCTS_OPTIONS_TYPE_FILE) {
                 $text = isset($posted[$prefix . $id]) && is_scalar($posted[$prefix . $id]) ? trim((string) $posted[$prefix . $id]) : '';
                 if ($text !== '') {
+                    $single = false;
                     $contents['attributes'][$id] = (int) $rows->fields['options_values_id'];
                     $contents['attributes_values'][$id] = $text;
                     $words[] = $name . ': ' . self::cut($text, 200);
@@ -508,6 +522,7 @@ class TackOptionGrid
                 $missing[] = $name;
                 continue;
             }
+            $single = $single && !($many && $known);
             foreach ($known as $valueId => $text) {
                 $contents['attributes'][$many ? $id . '_chk' . $valueId : $id] = $valueId;
                 $words[] = $name . ': ' . $text;
@@ -521,12 +536,18 @@ class TackOptionGrid
         }
         $row = $this->pricedRows(array(zen_get_uprid((int) $product['products_id'], $contents['attributes']) => $contents));
         $name = self::plain($product['products_name'], 255) . ' (' . implode(', ', $words) . ')';
+        // Only single choices can be named for the order of the quote. With a text, a file or ticked
+        // boxes a person must place it, so the line names nothing rather than half of it.
+        $option = $single ? self::idOf($contents['attributes']) : '';
+        $support = preg_match(self::ID, $option) === 1 ? $this->support(false) : array('store_ids' => false);
         $lines = array(array(
             'sku' => self::plain($product['products_model'], 128),
             'name' => self::cut($name, 500),
             'quantity' => $quantity,
             'unitPrice' => round((float) $row[0]['final_price'], 4),
-        ));
+        ) + ($support['store_ids']
+            ? array('storeProductId' => (string) (int) $product['products_id'], 'storeOption' => $option)
+            : array()));
         $once = isset($row[0]['onetime_charges']) ? round((float) $row[0]['onetime_charges'], 4) : 0;
         if ($once > 0) {
             $lines[] = array(
@@ -537,6 +558,37 @@ class TackOptionGrid
         }
 
         return $lines;
+    }
+
+    /**
+     * Send a quote request with quoteLines(). A TackQuote that no longer takes the store ids (an
+     * older release put back within the hour support() is kept) answers 400 for the whole request:
+     * nothing was created, so it is sent once more without them, and they stay out until the next
+     * ping.
+     *
+     * @param TackApiClient $client
+     * @param array         $payload
+     *
+     * @return array|string as TackApiClient::createQuoteRequest()
+     */
+    public function sendQuote($client, $payload)
+    {
+        $result = $client->createQuoteRequest($payload);
+        $known = array();
+        foreach ($payload['lineItems'] as $line) {
+            unset($line['storeProductId'], $line['storeOption']);
+            $known[] = $line;
+        }
+        $status = is_array($client->lastFailure) ? (int) $client->lastFailure['status'] : 0;
+        if (!is_string($result) || $status !== 400 || $known === $payload['lineItems']) {
+            return $result;
+        }
+        $kept = defined('TACK_GRID_SUPPORT') ? json_decode((string) TACK_GRID_SUPPORT, true) : null;
+        if (is_array($kept)) {
+            tack_quote_config_write('TACK_GRID_SUPPORT', (string) json_encode(array('store_ids' => false) + $kept));
+        }
+
+        return $client->createQuoteRequest(array('lineItems' => $known) + $payload);
     }
 
     /**

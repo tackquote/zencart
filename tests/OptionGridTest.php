@@ -16,6 +16,9 @@
  *   G6 breaksOf(): invert products_mixed_discount_quantity.
  *   G7 pricesOf(): forget what the cart holds.
  *   G8 respond(): accept any token for `add`.
+ *   G0 quoteLines(): drop the store_ids check -> "model, name with the options".
+ *   G0b sendQuote(): drop the second request, the config write, or the `!== 400` check
+ *       -> "gets the request without them", "stay out until the next ping", "is sent once".
  *   G9 quoteLines(): send externalProductId, or accept another product's option.
  *   G10 add(): report every line as added.
  *   G11 add(): pass only the typed units (add_cart() sets a quantity).
@@ -629,7 +632,7 @@ $got = data('grid');
 check('TackQuote away: the old layout stays in use, and is asked for once', $got['status'] === 'ok' && grids() === $before + 1);
 $api->capabilities = null;
 check('no answer, and never had a grid: none', !$grid->isSupported());
-define('TACK_GRID_SUPPORT', json_encode(array('until' => 1, 'supported' => true) + json_decode(Store::$config['TACK_GRID_SUPPORT'], true)));
+define('TACK_GRID_SUPPORT', json_encode(array('until' => 1, 'supported' => true, 'store_ids' => true) + json_decode(Store::$config['TACK_GRID_SUPPORT'], true)));
 $stays = $grid->isSupported();
 $kept = json_decode(Store::$config['TACK_GRID_SUPPORT'], true);
 check('no answer, and had one: it stays, asked again in half an hour', $stays && abs($kept['until'] - time() - 1800) < 5);
@@ -669,12 +672,42 @@ $_SESSION['currency'] = 'EUR';
 $items = $grid->quoteLines($grid->product(7), array($navyXl => 3));
 check('model, name with the options, net price in the store\'s currency', $items === array(array(
     'sku' => 'SHIRT', 'name' => 'Work shirt & tie (Color: Navy, Size: XL)', 'quantity' => 3, 'unitPrice' => 12.5)));
+$api->capabilities = array('option_grid', 'store_line_ids');
+$items = $grid->quoteLines($grid->product(7), array($navyXl => 3));
+check('product and options named in the store, once TackQuote takes them',
+    $items[0]['storeProductId'] === '7' && $items[0]['storeOption'] === $navyXl && !isset($items[0]['externalProductId']));
+
+/** A TackQuote put back to a release that does not know the store ids. */
+class OlderTackQuote
+{
+    public $lastFailure = null;
+    public $status = 400;
+    public $calls = array();
+
+    public function createQuoteRequest($payload)
+    {
+        $this->calls[] = $payload;
+        $this->lastFailure = isset($payload['lineItems'][0]['storeProductId']) ? array('status' => $this->status, 'code' => '') : null;
+
+        return $this->lastFailure === null ? array('id' => 'q-1') : 'property storeProductId should not exist';
+    }
+}
+$older = new OlderTackQuote();
+$older->status = 422;
+check('any other failure is sent once', is_string($grid->sendQuote($older, array('note' => 'n', 'lineItems' => $items))) && count($older->calls) === 1);
+$older = new OlderTackQuote();
+check('a TackQuote that no longer takes them gets the request without them', $grid->sendQuote($older, array('note' => 'n', 'lineItems' => $items)) === array('id' => 'q-1')
+    && count($older->calls) === 2 && $older->calls[1]['note'] === 'n'
+    && $older->calls[1]['lineItems'] === array(array_diff_key($items[0], array('storeProductId' => 1, 'storeOption' => 1))));
+$kept = json_decode(Store::$config['TACK_GRID_SUPPORT'], true);
+check('and they stay out until the next ping', $kept['store_ids'] === false && $kept['supported'] === true && isset($kept['account']));
+$api->capabilities = array('lifecycle', 'option_grid');
 check('not another product\'s option', $grid->quoteLines($grid->product(7), array($navyXl => 3, '3:99,5:21' => 1)) === null);
 check('no lines, no request', $grid->quoteLines($grid->product(7), array()) === null);
 check('lines are read strictly', TackOptionGrid::parseLines('[{"id":"3:11,5:21","quantity":"2"},{"id":"3:11,5:21","quantity":1},{"id":"x","quantity":1},{"id":"3:12","quantity":-1}]') === array($navyS => 3)
     && TackOptionGrid::parseLines(array('x')) === array());
 $endpoint = file_get_contents(__DIR__ . '/../ajax_tack_quote_request.php');
-check('the request uses them', strpos($endpoint, "'lineItems' => \$gridItems !== null ? \$gridItems : (!empty(\$chosenItems) ? \$chosenItems : array(") !== false && strpos($endpoint, 'TackOptionGrid::parseLines($_POST[\'lines\'])') !== false);
+check('the request uses them', strpos($endpoint, '$tackGrid->sendQuote($client, $payload)') !== false && strpos($endpoint, "'lineItems' => \$gridItems !== null ? \$gridItems : (!empty(\$chosenItems) ? \$chosenItems : array(") !== false && strpos($endpoint, 'TackOptionGrid::parseLines($_POST[\'lines\'])') !== false);
 
 echo 'The product\'s own button' . PHP_EOL;
 Store::reset();
@@ -683,6 +716,24 @@ $pick = function ($posted, $quantity = 1) use ($grid) {
 };
 check('the chosen options, at the price the cart charges, and no product id', $pick(array('5' => '21', '3' => '12'), 3) === array(array(
     'sku' => 'SHIRT', 'name' => 'Work shirt & tie (Color: Navy, Size: XL)', 'quantity' => 3, 'unitPrice' => 12.5)));
+$api->capabilities = array('option_grid', 'store_line_ids');
+$named = $pick(array('5' => '21', '3' => '12'), 3);
+check('named in the store for the order of the quote, in the grid\'s own form, once TackQuote takes it',
+    count($named) === 1 && $named[0]['storeProductId'] === '7' && $named[0]['storeOption'] === $navyXl);
+Store::$values[3][1]['attributes_price_onetime'] = '5.0000';
+$named = $pick(array('5' => '21', '3' => '12'), 3);
+check('a one-time charge is no product of the store', count($named) === 2 && $named[0]['storeOption'] === $navyXl && !isset($named[1]['storeProductId']));
+Store::reset();
+Store::$options = array(5 => array('Extras', '3'), 3 => array('Size', '2'), 8 => array('Engraving', '1'));
+Store::$values[8] = array(Store::value(15, ''));
+$ids = function ($posted) use ($pick) {
+    $line = $pick($posted);
+    return isset($line[0]['storeProductId']) ? $line[0]['storeProductId'] . '|' . $line[0]['storeOption'] : 'none of ' . count($line);
+};
+check('a radio choice is named, and a text left empty changes nothing', $ids(array('3' => '12', 'txt_8' => ' ')) === '7|3:12');
+check('a ticked box or a text is not named, nor is the rest of its line', $ids(array('3' => '12', '5' => array('21' => '21'))) === 'none of 1' && $ids(array('3' => '12', 'txt_8' => 'AB')) === 'none of 1');
+$api->capabilities = array('lifecycle', 'option_grid');
+Store::reset();
 Store::$discounts = array(array('discount_qty' => '10', 'discount_price' => '8.0000'));
 check('the price of this quantity', $pick(array('5' => '21', '3' => '11'), 10)[0]['unitPrice'] === 8.0);
 check('the shopper\'s cart is as it was', $_SESSION['cart']->contents === array() && $_SESSION['cart_errors'] === 'kept');
@@ -697,7 +748,7 @@ check('a one-time charge is a line of its own', count($got) === 2 && $got[0]['un
 Store::$options = array(5 => array('Extras', '3'), 3 => array('Engraving', '1'), 8 => array('Artwork', '4'), 9 => array('Care', '5'));
 Store::$values[5][0]['options_values_price'] = '1.0000';
 Store::$values[5][1]['options_values_price'] = '1.5000';
-Store::$values[3] = Store::$values[8] = array(Store::value(0, ''));
+Store::$values[3] = Store::$values[8] = array(Store::value(15, ''));
 Store::$values[9] = array(Store::value(31, 'Wash cold'));
 check('several ticked boxes, text and a file\'s name', $pick(array('5' => array('21' => '21', '22' => '22'), 'txt_3' => ' <3 ', 'txt_8' => 'logo.png')) === array(array(
     'sku' => 'SHIRT', 'name' => 'Work shirt & tie (Extras: Navy, Extras: Red, Engraving: <3, Artwork: logo.png)', 'quantity' => 1, 'unitPrice' => 12.5)));
