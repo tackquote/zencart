@@ -40,10 +40,12 @@ jobs:
       - name: Run tests
         run: |
           php tests/ConnectionTest.php
+          php tests/ConnectFlowTest.php
           php tests/AdminPageTest.php
           php tests/SqlPatchPrefixTest.php
           php tests/GeneralFormsTest.php
           php tests/ButtonAssetsTest.php
+          php tests/RegistrationFormTest.php
           php tests/OptionGridTest.php
 
       - name: Build release artifact(s)

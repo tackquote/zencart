@@ -33,6 +33,9 @@ built by `bash scripts/package.sh` (writes `dist/tack-zencart.zip`).
 This repository is build/source only. No Zen Cart plugin-directory listing
 is claimed.
 
+> **New in 1.6.1 (2027-01-02).** Messages, order limits and quantity boxes of the size and color
+> grid can now be read on gray page backgrounds. White, light and dark pages look as before.
+>
 > **New in 1.6.0 (2027-01-01).** A size and color grid, off by default (see *Size and color grid*). The quote
 > button now loads its styles and scripts from the theme you copied it to; before, on any theme
 > other than `template_default` it had neither, so pressing it did nothing. The button and the

@@ -369,7 +369,7 @@ if ($case !== '') {
 
 echo 'The shared grid' . PHP_EOL;
 $shared = file_get_contents(__DIR__ . '/../includes/templates/template_default/jscript/shared/tack_option_grid.js');
-check('is the same file as in TackQuote', hash('sha256', $shared) === 'b906f5559a8ceb050ce460f8ca726e4c2aabea3f634e7d557a517ca6c60fffb2');
+check('is the same file as in TackQuote', hash('sha256', $shared) === '03f4533cb3c5164b980af56cbf0afeb9d7ac3c726c27cf4282ff62b6c77dcb2e');
 preg_match_all("/tackquote\.widget\.([a-z_]+)/", $shared, $m);
 $used = array_unique($m[1]);
 check('every sentence it can show is written here', $used && !array_diff($used, array_keys(TackOptionGrid::words())));
