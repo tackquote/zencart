@@ -58,7 +58,7 @@ if (!$productId) {
 
 // Before anything is read or kept for this request.
 if (function_exists('tack_quote_within_limit') && !tack_quote_within_limit()) {
-    tack_json_error(defined('TACK_QUOTE_TEXT_THROTTLED') ? TACK_QUOTE_TEXT_THROTTLED : 'Too many quote requests. Please wait a few minutes and try again.', 429);
+    tack_json_error(defined('TACK_QUOTE_TEXT_THROTTLED') ? TACK_QUOTE_TEXT_THROTTLED : 'You have sent many quote requests in a short time. What you filled in is still here. Please wait a few minutes and send it again.', 429);
 }
 
 // Load the product being quoted using Zen Cart's own products table + query

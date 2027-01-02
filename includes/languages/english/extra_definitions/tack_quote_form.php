@@ -11,7 +11,7 @@ if (!defined('TACK_QUOTE_TEXT_UNAVAILABLE')) {
     define('TACK_QUOTE_TEXT_UNAVAILABLE', 'We could not send your quote request right now. Please try again later or contact the store.');
 }
 if (!defined('TACK_QUOTE_TEXT_THROTTLED')) {
-    define('TACK_QUOTE_TEXT_THROTTLED', 'Too many quote requests. Please wait a few minutes and try again.');
+    define('TACK_QUOTE_TEXT_THROTTLED', 'You have sent many quote requests in a short time. What you filled in is still here. Please wait a few minutes and send it again.');
 }
 // The quote button on a product with options. %s is the names of the options still to choose.
 if (!defined('TACK_QUOTE_TEXT_CHOOSE')) {

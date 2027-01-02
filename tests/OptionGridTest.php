@@ -405,7 +405,7 @@ if ($case === 'after-update') {
     exit(0);
 }
 if ($case === 'throttled') {
-    $_SESSION['tack_quote_sent'] = array_fill(0, 10, time());
+    $_SESSION['tack_quote_sent'] = array_fill(0, 30, time());
 }
 if ($case === 'request' || $case === 'throttled') {
     // The real endpoint, with these stand-ins for application_top.php.
@@ -849,12 +849,12 @@ Store::$options = array();
 check('a product without options goes as before', $pick(array()) === null);
 $_SESSION['tack_quote_sent'] = array(time() - 700, 'x');
 $may = array();
-for ($i = 0; $i < 12; $i++) {
+for ($i = 0; $i < 32; $i++) {
     $may[] = tack_quote_within_limit();
 }
-check('ten quote requests in ten minutes, and no more', $may === array_merge(array_fill(0, 10, true), array(false, false)) && count($_SESSION['tack_quote_sent']) === 10);
+check('30 quote requests in ten minutes, and no more', $may === array_merge(array_fill(0, 30, true), array(false, false)) && count($_SESSION['tack_quote_sent']) === 30);
 $got = child('throttled');
-check('the shopper is told to wait', $got === array('success' => false, 'message' => 'Too many quote requests. Please wait a few minutes and try again.'), $got);
+check('the shopper is told to wait', $got === array('success' => false, 'message' => 'You have sent many quote requests in a short time. What you filled in is still here. Please wait a few minutes and send it again.'), $got);
 $old = child('after-update');
 check('what 1.6.1 kept about TackQuote is asked again, at once', $old === array('storeProductId' => '7', 'storeOption' => '3:12,5:21'), $old);
 $got = child('request');

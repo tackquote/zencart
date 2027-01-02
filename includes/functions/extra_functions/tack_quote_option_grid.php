@@ -37,7 +37,7 @@ if (!function_exists('tack_quote_option_grid')) {
     }
 
     /**
-     * May this visitor send another quote request? Ten in ten minutes, more than a person needs.
+     * May this visitor send another quote request? 30 in ten minutes: a buyer may ask for one product after another.
      *
      * @return bool
      */
@@ -48,7 +48,7 @@ if (!function_exists('tack_quote_option_grid')) {
         $sent = array_values(array_filter($sent, function ($at) use ($now) {
             return is_int($at) && $now - $at < 600;
         }));
-        $may = count($sent) < 10;
+        $may = count($sent) < 30;
         if ($may) {
             $sent[] = $now;
         }

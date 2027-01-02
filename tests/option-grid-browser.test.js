@@ -246,9 +246,20 @@ test('the quote form lists the grid\'s lines and sends them once', async () => {
   const shown = () => ['Error', 'Success'].map((id) => [el[`tackQuote${id}`].text, el[`tackQuote${id}`].style.display]);
   await press();
   assert.deepEqual(shown(), [['', 'none'], ['Quote request sent. Check your email for a link to the quote.', 'block']]);
+  // An error, the limit's too, leaves the form and the grid's lines ready to send again.
+  form.add([{ id: '12', name: 'M / Navy', quantity: 4 }], 'Remove');
+  form.open();
+  el.tackQuoteEmail.value = 'a@example.com';
+  el.tackQuoteNote.value = 'Blue please';
   answer = { success: false, message: 'Email missing' };
   await press();
+  const lines = sent[sent.length - 1].get('lines');
+  assert.ok(lines);
   assert.deepEqual(shown(), [['Email missing', 'block'], ['', 'none']]);
+  assert.deepEqual(['Email', 'Note', 'Quantity'].map((id) => el[`tackQuote${id}`].value), ['a@example.com', 'Blue please', '3']);
+  assert.equal(el.tackQuoteSubmit.disabled, false);
+  await press();
+  assert.equal(sent[sent.length - 1].get('lines'), lines);
   answer = null;
   await press();
   assert.deepEqual(shown(), [['Could not reach TackQuote. Please try again.', 'block'], ['', 'none']]);
